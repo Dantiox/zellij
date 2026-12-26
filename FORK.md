@@ -27,3 +27,29 @@ The following work is proposed. Each item needs independent verification before 
 5. **Prototype process isolation.** Move parsing into a separate process with minimal inherited descriptors. Validate its output in the receiving process. Measure frame pacing, memory use and input latency at high refresh rates before deciding whether to ship it.
 
 When updating the upstream base, compare each downstream change with upstream behavior. Retire redundant patches only after their regression tests pass. Keep the last working build available for rollback.
+
+## Build and update workflow
+
+Use [Linux terminal build](https://github.com/Dantiox/zellij/actions/workflows/terminal.yml) on the default branch `personal`. The branch `main` is the initial upstream snapshot. Pull requests and pushes to `personal` build the checked-out revision. The manual **Run workflow** button also offers a check for newer stable releases.
+
+Every Tuesday at 04:37 UTC, Actions checks the latest stable release from `zellij-org/zellij`. When a newer version is available, a disposable checkout applies the downstream source delta using a three-way merge. The job stops on conflicts, lockfile drift or test failure. A successful candidate remains a review artifact. No job can push commits, tag a release or install software on a workstation. The next weekly check retries until the base is updated. Check the Actions tab if scheduled workflows are paused due to repository inactivity.
+
+Each successful build provides a 30-day artifact with a Linux x86-64 GNU/Linux archive, license notices, SHA-256 checksum, build identifiers and the candidate delta (empty on regular branch builds). Download the artifact from a trusted run, extract the outer zip and run `sha256sum --strict -c SHA256SUMS` before unpacking the tarball. The checksum detects corruption. It does not authenticate the publisher. Use only reviewed builds from this fork. Pull request artifacts may contain untrusted code.
+
+The runner uses Ubuntu 24.04 and Rust 1.100.1. Runtime libraries include glibc and libseccomp. For a local build with the same profile and the development libraries listed in [the workflow](.github/workflows/terminal.yml), run:
+
+```bash
+set -euo pipefail
+export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_OPT_LEVEL=2
+cargo build --locked --release --no-default-features --features plugins_from_target,terminal --bin zellij
+target/release/zellij --version
+```
+
+The optional status widget and host services are outside this source tree. No personal configuration is required to build the terminal.
+
+## Maintenance
+
+1. Keep downstream changes in focused commits. Record their scope, tests, limitations and related upstream work in this file.
+2. On each new release, review the candidate diff, including dependency changes. Recheck upstream fixes before retaining local patches. Review the terminal, plugins and lockfile even after a clean merge.
+3. When promoting a new upstream base, update the version references in the README, this file and the workflow, and the pinned base commit in `.github/scripts/prepare-upstream.sh`. Test the script on a fresh checkout of the fork against that tag. It switches branches and is intended only for disposable clones.
+4. Verify the roadmap after each change. Keep proposals separate from shipped behavior. Do not commit machine-specific settings, credentials, terminal logs or saved sessions.
