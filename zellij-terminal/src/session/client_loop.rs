@@ -71,6 +71,10 @@ pub enum Ending {
 }
 
 pub trait RenderSink {
+    // Runs on the connection thread after opening the optional recorder.
+    fn prepare_reader(&self) -> Result<()> {
+        Ok(())
+    }
     fn frame(&mut self, frame: Vec<u8>) -> bool;
     fn finished(&mut self, ending: Ending) -> bool;
     fn acknowledges_frames(&self) -> bool;
@@ -146,6 +150,12 @@ pub fn run_with_sink(
         },
         None => None,
     };
+
+    if let Err(e) = sink.prepare_reader() {
+        sink.finished(Ending::Failed(format!("{e:#}")));
+        let _ = send(&sender, ClientToServerMsg::ClientExited);
+        return Err(e);
+    }
 
     let mut served = Served::start(
         &sender,

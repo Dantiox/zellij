@@ -476,12 +476,19 @@ impl<'a> PluginLoader<'a> {
         stdout_pipe: Arc<Mutex<VecDeque<u8>>>,
     ) -> Result<WasiCtx> {
         let _err_context = || format!("Failed to create wasi_ctx");
-        let dirs = vec![
-            ("/host".to_owned(), host_dir.clone()),
-            ("/data".to_owned(), data_dir.clone()),
-            ("/cache".to_owned(), cache_dir.clone()),
-            ("/tmp".to_owned(), tmp_dir.clone()),
-        ];
+        // The local power bar needs no host directory, shared temp or server environment.
+        let cache_only =
+            std::path::Path::new(plugin_url).ends_with("zellij/plugins/zjstatus-minute.wasm");
+        let dirs = if cache_only {
+            vec![("/cache".to_owned(), cache_dir.clone())]
+        } else {
+            vec![
+                ("/host".to_owned(), host_dir.clone()),
+                ("/data".to_owned(), data_dir.clone()),
+                ("/cache".to_owned(), cache_dir.clone()),
+                ("/tmp".to_owned(), tmp_dir.clone()),
+            ]
+        };
         let dirs = dirs.into_iter().filter(|(_dir_name, dir)| {
             // note that this does not protect against TOCTOU errors
             // eg. if one or more of these folders existed at the time of check but was deleted
@@ -492,7 +499,9 @@ impl<'a> PluginLoader<'a> {
         });
 
         let mut builder = WasiCtxBuilder::new();
-        builder.inherit_env()?;
+        if !cache_only {
+            builder.inherit_env()?;
+        }
 
         // Mount directories using the builder
         for (guest_path, host_path) in dirs {

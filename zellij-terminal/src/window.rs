@@ -182,7 +182,15 @@ impl ProxySink {
     }
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod ipc_filter;
+
 impl RenderSink for ProxySink {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn prepare_reader(&self) -> anyhow::Result<()> {
+        ipc_filter::install().map_err(|e| anyhow::anyhow!("Cannot restrict Zellij IPC reader: {e}"))
+    }
+
     fn frame(&mut self, frame: Vec<u8>) -> bool {
         self.send(WindowWake::Frame(frame))
     }
