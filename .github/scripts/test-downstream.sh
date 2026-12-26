@@ -3,6 +3,10 @@
 set -euo pipefail
 exec </dev/null
 
+snapshot_tests=(
+    background_jobs::private_state::tests::private_snapshot_preserves_layout_identity
+    background_jobs::private_state::tests::snapshot_rejects_links_and_invalid_names
+)
 tests=(
     plugins::plugin_loader::widget_tests::widget_preopens_only_cache_and_inherits_no_environment
     panes::kitty_graphics::grid_state::grid_state_tests::virtual_placements::deleting_one_virtual_placement_keeps_the_other_image_reference
@@ -32,4 +36,6 @@ run_checked() {
 }
 
 run_checked zellij-terminal ignored window::reader_tests::desktop_readers_enforce_policy_before_receiving
-run_checked zellij-server normal "${tests[@]}"
+# Separate processes keep the mask out of parallel tests and the build shell.
+(umask 0022; run_checked zellij-server normal "${tests[@]}" "${snapshot_tests[@]}")
+(umask 0077; run_checked zellij-server normal "${snapshot_tests[@]}")

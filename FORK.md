@@ -8,6 +8,7 @@ This downstream fork targets Linux x86-64. Its goal is to improve frame pacing a
 - **Kitty graphics.** Includes Unicode placeholder placements (`U=1`) from [upstream PR #5878](https://github.com/zellij-org/zellij/pull/5878) at [2586a0d](https://github.com/zellij-org/zellij/commit/2586a0df3f5d4d3405e4a66d61a54827a44d9122). Two downstream fixes preserve other placements when deleting a shared image reference and reject unsupported Unicode placement modes. Both have regression tests.
 - **Desktop IPC.** Each graphical connection reader installs a seccomp allowlist after opening any requested recording file. A filter installation error closes that connection. The reader can use existing descriptors. The filter denies opening files by path, creating sockets and starting processes. This requires `libseccomp.so.2` on Linux x86-64.
 - **Status widget.** The WASI loader grants only the plugin cache as a preopened directory and omits the server environment for the optional `zjstatus-minute.wasm` widget at its expected location. Other plugins retain their existing defaults.
+- **Saved sessions on Linux.** Per-session snapshot directories and files are private to the owner. Existing snapshots are restricted on save. See [R2](SECURITY-ROADMAP.md#r2) for cache path requirements and limits.
 - **Build.** The desktop build uses the locked dependencies, including bundled SQLite through `rusqlite` 0.41 with caching enabled. The selected Cargo features are `plugins_from_target,terminal` with default features disabled. This excludes the web server.
 
 ## Security boundaries
@@ -18,7 +19,7 @@ The widget rule matches a path suffix. Moving or renaming the widget can bypass 
 
 ## Roadmap
 
-See the [NIST security roadmap](SECURITY-ROADMAP.md) for priorities, control mappings, acceptance tests and release criteria. The desktop reader, widget WASI access and Kitty placement tests run before packaging. The next target is private saved sessions. Track progress in the roadmap alongside the implementing commits.
+See the [NIST security roadmap](SECURITY-ROADMAP.md) for priorities, control mappings, acceptance tests and release criteria. The desktop reader, widget WASI access and Kitty placement tests run before packaging. Private snapshot tests also run under two umasks. The next review covers the session index and release provenance. Track progress in the roadmap alongside the implementing commits.
 
 When updating the upstream base, compare each downstream change with upstream behavior. Retire redundant patches only after their regression tests pass. Keep the last working build available for rollback.
 

@@ -22,6 +22,7 @@ use isahc::{config::RedirectPolicy, HttpClient, Request};
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+#[cfg(not(target_os = "linux"))]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -1202,6 +1203,26 @@ fn job_already_running(
     }
 }
 
+#[cfg(target_os = "linux")]
+mod private_state;
+
+#[cfg(target_os = "linux")]
+pub fn write_session_state_to_disk(
+    session_id: String,
+    current_session_info: SessionInfo,
+    current_session_layout: (String, BTreeMap<String, String>),
+) {
+    if let Err(error) = private_state::save(
+        &zellij_utils::consts::ZELLIJ_CACHE_DIR,
+        &session_id,
+        &current_session_info.to_string(),
+        &current_session_layout,
+    ) {
+        log::error!("Failed to save private session state: {error}");
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
 fn file_content_changed(path: &std::path::Path, new_content: &[u8]) -> bool {
     match std::fs::read(path) {
         Ok(existing) => existing != new_content,
@@ -1209,6 +1230,7 @@ fn file_content_changed(path: &std::path::Path, new_content: &[u8]) -> bool {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 pub fn write_session_state_to_disk(
     session_id: String,
     current_session_info: SessionInfo,

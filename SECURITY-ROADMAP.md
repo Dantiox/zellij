@@ -13,7 +13,7 @@ The [workflow](.github/workflows/terminal.yml) tests the filter in isolation, bu
 | Order | Proposed work | NIST SP 800-53 | Status |
 | --- | --- | --- | --- |
 | [R1](#r1) | Regression tests for shipped restrictions | SA-11, AC-6 | Tests added |
-| [R2](#r2) | Private saved sessions | SC-28, AC-3 | Planned |
+| [R2](#r2) | Private saved sessions | SC-28, AC-3 | Linux snapshot writer implemented |
 | [R3](#r3) | Release provenance and dependency review | SI-7, SI-2 | Partial |
 | [R4](#r4) | Bounded IPC and authorization review | SI-10, SC-5, AC-3 | Planned |
 | [R5](#r5) | SELinux pilot for the optional indicator | AC-6, CM-7 | Research |
@@ -28,19 +28,21 @@ The [workflow](.github/workflows/terminal.yml) tests the filter in isolation, bu
 - [x] Run a synthetic WASI fixture with temporary directories and a cache marker. Check the environment count without reading its values. Verify cache access and absence of host, data, temporary directory and inherited environment access for the selected widget. Include an ordinary plugin as a control.
 - [x] Run both Kitty placement regressions. Save test names, counts and results. Fail if a renamed test filter selects zero tests.
 
-Run `bash .github/scripts/test-downstream.sh` from the repository root with Wayland or X11 available. CI uses Xvfb. The driver requires all four exact test names to pass, including the desktop test which is otherwise ignored on headless systems.
+Run `bash .github/scripts/test-downstream.sh` from the repository root with Wayland or X11 available. CI uses Xvfb. The driver requires each exact test name to pass, including the desktop test which is otherwise ignored on headless systems.
 
 The [reader fixture](zellij-terminal/src/window/reader_tests.rs) uses the production thread launcher and window proxies with local test peers. The failure fixture injects a setup error through the sink interface. It does not force the kernel to fail. Rendering two visible windows remains on the promotion checklist. The [WASI probe](zellij-server/src/plugins/plugin_loader/widget_tests.rs) checks the real loader with a small guest module.
 
 ## R2
 
-**Reduce disclosure of saved commands, arguments and paths.** SSDF PW.9. The first target is [write_session_state_to_disk](zellij-server/src/background_jobs.rs). It writes metadata, layout and optional pane content files under the session ID. Preserve the unchanged-content fast path. Session age currently uses the layout file creation time where available, so test age reporting before replacing inodes. Legacy session IDs may be names. The SQLite session index and sidecars require a separate review. Check existing permissions and ownership before deciding whether migration is needed.
+**Reduce disclosure of saved commands, arguments and paths.** SSDF PW.9. The Linux [snapshot writer](zellij-server/src/background_jobs/private_state.rs) handles metadata, layout and optional pane content files. Session IDs and file names must each be one path component. The configured cache path's ancestors are trusted. Directory lookups below the cache root use open descriptors and reject symbolic links. The writer refuses foreign owners, nonregular files and multiple hard links. A symlink in place of the cache root or a session directory prevents saving. Errors are logged.
 
-- [ ] Create private session directories with mode 0700 and regular metadata files with mode 0600 or stricter from creation. Keep the shell's umask unchanged.
-- [ ] Test create, save, restore and replacement under umasks 0022 and 0077 using synthetic commands. Test legacy IDs, session age, existing layouts and symlinks in a disposable cache. Never follow a symlink to change permissions outside the intended tree.
-- [ ] Preserve the confirmation before replaying saved commands. Keep screen and scrollback capture opt-in. Document which command arguments still reach disk.
+- [x] Create per-session directories and regular snapshot files with modes 0700 and 0600 or stricter. Preserve the shell umask. Narrow permissions on owned state as it is saved, including unchanged snapshots.
+- [x] Test creation and updates under umasks 0022 and 0077, legacy session IDs, layout parsing, stable inode and modification time for unchanged data, and rejected links in an isolated cache.
+- [x] Run a local release build in a disposable two-tab session. Save, stop and restore it. Check pane geometry, modes on disk and that a shell can still run an allocator compatibility wrapper. This desktop check is separate from CI.
+- [ ] Review the separate SQLite session index and sidecars. Inventory retained arguments and confirm the default replay and screen capture settings on each new upstream version.
+- [ ] Evaluate crash-safe updates without changing the displayed age of saved sessions. The current writer updates files in place because resurrection uses the layout creation time where available. A crash can interrupt a write.
 
-File modes restrict other accounts. Processes running under the same UID may still read the files. Defer bulk changes to existing caches until rollback and ownership handling are tested.
+No bulk migration runs. Dormant snapshots keep their old modes until saved. The modes restrict other accounts. Other processes under the same UID retain access. The changes do not cover the session index, plugin data or recordings.
 
 ## R3
 
