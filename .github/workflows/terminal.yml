@@ -54,6 +54,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
+      BUILD_FLAGS: --locked --release --no-default-features --features plugins_from_target,terminal --bin zellij
       CARGO_BUILD_JOBS: "3"
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
@@ -66,15 +67,31 @@ jobs:
         with:
           persist-credentials: false
 
-      # Switching to the upstream tree replaces .github, so keep the test driver.
-      - name: Preserve downstream test driver
-        run: cp .github/scripts/test-downstream.sh "$RUNNER_TEMP/test-downstream.sh"
+      - name: Preserve the fork's scripts before switching source trees
+        run: cp -r .github/scripts "$RUNNER_TEMP/downstream"
 
-      - name: Apply downstream changes to the newer stable tag
-        if: needs.select.outputs.tag != 'personal'
+      - name: Resolve upstream and apply any candidate changes
+        id: source
         env:
           TAG: ${{ needs.select.outputs.tag }}
-        run: bash .github/scripts/prepare-upstream.sh "$TAG"
+        run: bash "$RUNNER_TEMP/downstream/prepare-upstream.sh" "$TAG"
+
+      - name: Audit the selected lockfile with pinned cargo-audit
+        run: |
+          set -euo pipefail
+          lock="$GITHUB_WORKSPACE/Cargo.lock"
+          cd "$RUNNER_TEMP"
+          mkdir build-info
+          cp "$lock" build-info/Cargo.lock
+          version=0.23.0
+          package="cargo-audit-x86_64-unknown-linux-gnu-v$version"
+          sha=b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 120 \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$version/$package.tgz" -o audit.tgz
+          printf '%s  audit.tgz\n' "$sha" | sha256sum --strict -c -
+          tar -xzf audit.tgz --strip-components=1 "$package/cargo-audit"
+          printf 'cargo-audit %s archive sha256 %s\n' "$version" "$sha" > build-info/auditor.txt
+          bash downstream/audit-lock.sh build-info/Cargo.lock build-info ./cargo-audit
 
       - name: Install build dependencies
         run: |
@@ -96,27 +113,23 @@ jobs:
           timeout 30 "$RUNNER_TEMP/ipc-filter-test"
 
       - name: Check the desktop reader, widget WASI access and Kitty placements
-        run: xvfb-run -a bash "$RUNNER_TEMP/test-downstream.sh"
+        run: xvfb-run -a bash "$RUNNER_TEMP/downstream/test-downstream.sh"
 
       - name: Build with the locked dependency graph and no web server
         run: |
           set -euo pipefail
-          cargo build --locked --release --no-default-features \
-            --features plugins_from_target,terminal --bin zellij
+          read -r -a flags <<< "$BUILD_FLAGS"
+          cargo build "${flags[@]}"
           timeout 15 target/release/zellij --version
           readelf -d target/release/zellij | grep -F 'Shared library: [libseccomp.so.2]'
 
-      - name: Package terminal and license notices
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          tar -czf dist/zellij-x86_64-unknown-linux-gnu.tar.gz \
-            LICENSE.md THIRD_PARTY_LICENSES.md -C target/release zellij
-          printf 'Downstream %s\nSource base %s\n' "$GITHUB_SHA" "$(git rev-parse HEAD)" > dist/BUILD.txt
-          git diff --binary HEAD > dist/applied.patch
-          cd dist
-          sha256sum zellij-x86_64-unknown-linux-gnu.tar.gz > SHA256SUMS
-          sha256sum --strict -c SHA256SUMS
+      - name: Package the terminal with its source delta and audit report
+        id: package
+        env:
+          SOURCE_TREE: ${{ steps.source.outputs.tree }}
+          UPSTREAM_COMMIT: ${{ steps.source.outputs.upstream }}
+          UPSTREAM_TAG: ${{ steps.source.outputs.tag }}
+        run: bash "$RUNNER_TEMP/downstream/package-terminal.sh"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
