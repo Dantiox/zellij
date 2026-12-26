@@ -365,6 +365,54 @@ fn json_path_for_fact(name: &str) -> String {
     format!("$.\"{}\"", name.replace('"', ""))
 }
 
+// SQLite derives the first WAL and shared-memory modes from the main file.
+// Publish an empty private file before SQLite sees the name. Drop its descriptor
+// before publication: closing a second descriptor on a live SQLite database can
+// discard this process's POSIX locks. Never open an existing index outside SQLite.
+#[cfg(target_os = "linux")]
+fn open_linux_index(path: &Path, create: bool) -> Result<(Connection, bool)> {
+    use std::io::{Error, ErrorKind};
+    use std::os::unix::fs::MetadataExt;
+
+    let name = path
+        .file_name()
+        .ok_or_else(|| Error::from(ErrorKind::InvalidInput))?;
+    // Resolve parent aliases (including /home on atomic desktops), never the leaf.
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()?;
+    let path = parent.join(name);
+    let mut existed = true;
+    if create && !path.try_exists()? {
+        let pending = tempfile::NamedTempFile::new_in(&parent)?.into_temp_path();
+        match pending.persist_noclobber(&path) {
+            Ok(()) => existed = false,
+            Err(e) if e.error.kind() == ErrorKind::AlreadyExists => {},
+            Err(e) => return Err(e.error.into()),
+        }
+    }
+    let meta = path.symlink_metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.uid() != nix::unistd::geteuid().as_raw() {
+        return Err(Error::from(ErrorKind::PermissionDenied).into());
+    }
+    if meta.mode() & 0o7777 & !0o600 != 0 {
+        use nix::sys::stat::{fchmodat, FchmodatFlags, Mode};
+        fchmodat(
+            nix::fcntl::AT_FDCWD,
+            &path,
+            Mode::from_bits_truncate(meta.mode() & 0o600),
+            FchmodatFlags::NoFollowSymlink,
+        )
+        .map_err(Error::from)?;
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+    Ok((Connection::open_with_flags(path, flags)?, existed))
+}
+
 impl SessionIndex {
     pub fn open_default() -> Result<Self> {
         Self::open(
@@ -378,8 +426,11 @@ impl SessionIndex {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let existed = path.exists();
-        let conn = Connection::open(path)?;
+        #[cfg(target_os = "linux")]
+        let (conn, existed) = open_linux_index(path, true)?;
+        #[cfg(not(target_os = "linux"))]
+        let (existed, conn) = (path.exists(), Connection::open(path)?);
+
         conn.busy_timeout(BUSY_TIMEOUT)?;
         let _: String = conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
         let integrity: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
@@ -411,7 +462,7 @@ impl SessionIndex {
             CREATE INDEX IF NOT EXISTS sessions_last_used_at ON sessions(last_used_at);",
         )?;
         add_id_column(&conn)?;
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "linux")))]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
@@ -1042,6 +1093,9 @@ fn query_names_by_id(conn: &Connection) -> Result<HashMap<String, String>> {
 // skip `open`'s setup and integrity check and never create the index: a missing, unreadable or
 // pre-id index knows no session, which callers take to mean "the id is the name".
 fn open_existing_default_index() -> Option<Connection> {
+    #[cfg(target_os = "linux")]
+    let (conn, _) = open_linux_index(&default_index_path(), false).ok()?;
+    #[cfg(not(target_os = "linux"))]
     let conn = Connection::open_with_flags(
         default_index_path(),
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -1198,6 +1252,57 @@ mod tests {
         assert!(bench.starts_with("session_index-") && bench.ends_with(".sqlite"));
         assert_eq!(bench, index_file_name(bench_dir, true));
         assert_ne!(bench, index_file_name(other_bench_dir, true));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn fresh_index_is_private_during_the_first_wal_transaction() -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("index.sqlite");
+        let index = SessionIndex::open(&path, root.path().join("sock"), root.path().join("cache"))?;
+        index.ensure_row("sample", 1)?;
+        for name in ["index.sqlite", "index.sqlite-wal", "index.sqlite-shm"] {
+            let mode = root.path().join(name).metadata()?.mode();
+            assert_eq!(mode & 0o777, 0o600, "{name}");
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn index_accepts_parent_aliases_and_rejects_linked_files() -> Result<()> {
+        use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+        let root = tempfile::tempdir()?;
+        let alias = root.path().join("alias");
+        symlink(root.path(), &alias)?;
+        let path = alias.join("index.sqlite");
+        assert!(open_linux_index(&path, false).is_err());
+        assert!(!path.exists());
+        let index = SessionIndex::open(&path, root.path().join("sock"), root.path().join("cache"))?;
+        index.ensure_row("sample", 1)?;
+        let (second, existed) = open_linux_index(&path, false)?;
+        assert!(existed);
+        assert_eq!(
+            second.query_row("SELECT count(*) FROM sessions", [], |row| row
+                .get::<_, i64>(0))?,
+            1
+        );
+        drop(second);
+        drop(index);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640))?;
+        let link = root.path().join("link.sqlite");
+        symlink(&path, &link)?;
+        assert!(open_linux_index(&link, true).is_err());
+        std::fs::remove_file(&link)?;
+        std::fs::hard_link(&path, &link)?;
+        assert!(open_linux_index(&link, true).is_err());
+        assert_eq!(path.metadata()?.mode() & 0o777, 0o640);
+        std::fs::remove_file(&link)?;
+        let (_, existed) = open_linux_index(&path, true)?;
+        assert!(existed);
+        assert_eq!(path.metadata()?.mode() & 0o777, 0o600);
+        Ok(())
     }
 
     struct TestIndex {

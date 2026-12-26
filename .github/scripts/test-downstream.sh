@@ -3,6 +3,12 @@
 set -euo pipefail
 exec </dev/null
 
+index_tests=(
+    session_index::tests::fresh_index_is_private_during_the_first_wal_transaction
+    session_index::tests::index_accepts_parent_aliases_and_rejects_linked_files
+    session_index::tests::backfill_reads_existing_saved_sessions_once
+    session_index::tests::an_index_from_before_ids_gains_the_id_column_and_keeps_its_rows
+)
 snapshot_tests=(
     background_jobs::private_state::tests::private_snapshot_preserves_layout_identity
     background_jobs::private_state::tests::snapshot_rejects_links_and_invalid_names
@@ -39,3 +45,5 @@ run_checked zellij-terminal ignored window::reader_tests::desktop_readers_enforc
 # Separate processes keep the mask out of parallel tests and the build shell.
 (umask 0022; run_checked zellij-server normal "${tests[@]}" "${snapshot_tests[@]}")
 (umask 0077; run_checked zellij-server normal "${snapshot_tests[@]}")
+(umask 0022; run_checked zellij-utils normal "${index_tests[@]}")
+(umask 0077; run_checked zellij-utils normal "${index_tests[@]}")
