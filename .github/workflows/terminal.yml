@@ -53,6 +53,8 @@ jobs:
     if: needs.select.outputs.tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    outputs:
+      digest: ${{ steps.package.outputs.digest }}
     env:
       BUILD_FLAGS: --locked --release --no-default-features --features plugins_from_target,terminal --bin zellij
       CARGO_BUILD_JOBS: "3"
@@ -138,3 +140,46 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+
+  attest:
+    needs: [select, build]
+    if: >-
+      github.repository == 'Dantiox/zellij' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/personal' &&
+      needs.select.outputs.tag == 'personal'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      # No source checkout, artifact extraction or code from the build job.
+      - name: Require a single SHA-256 digest
+        shell: bash
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+      - name: Attest the inner Linux archive
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: zellij-x86_64-unknown-linux-gnu.tar.gz
+          subject-digest: sha256:${{ needs.build.outputs.digest }}
+          create-storage-record: false
+      - name: Save a portable verification bundle
+        shell: bash
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "$BUNDLE" "$RUNNER_TEMP/zellij.sigstore.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zellij-attestation-${{ github.sha }}
+          path: ${{ runner.temp }}/zellij.sigstore.json
+          if-no-files-found: error
+          retention-days: 30

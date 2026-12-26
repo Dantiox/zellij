@@ -9,15 +9,23 @@ git diff --quiet --
 cmp Cargo.lock "$info/Cargo.lock"
 git diff --binary --full-index --cached "$UPSTREAM_COMMIT" > "$info/applied.patch"
 digest() { sha256sum "$1" | cut -d' ' -f1; }
+rustc_version=$(rustc -Vv)
+cargo_version=$(cargo -V)
+auditor=$(cat "$info/auditor.txt")
+patch_hash=$(digest "$info/applied.patch")
+lock_hash=$(digest Cargo.lock)
+audit_hash=$(digest "$info/audit.json")
+binary_hash=$(digest target/release/zellij)
+[[ -n "$rustc_version" && -n "$cargo_version" && -n "$auditor" ]]
 jq -n --arg repo "$GITHUB_REPOSITORY" --arg commit "$GITHUB_SHA" --arg tree "$SOURCE_TREE" \
     --arg tag "$UPSTREAM_TAG" --arg upstream "$UPSTREAM_COMMIT" \
-    --arg delta "$(digest "$info/applied.patch")" --arg lock "$(digest Cargo.lock)" \
-    --arg audit "$(digest "$info/audit.json")" --arg auditor "$(cat "$info/auditor.txt")" \
-    --arg rustc "$(rustc -Vv)" --arg cargo "$(cargo -V)" \
+    --arg delta "$patch_hash" --arg lock "$lock_hash" \
+    --arg audit "$audit_hash" --arg auditor "$auditor" \
+    --arg rustc "$rustc_version" --arg cargo "$cargo_version" \
     --arg image "$ImageOS" --arg image_version "$ImageVersion" \
     --arg flags "$BUILD_FLAGS" --arg lto "$CARGO_PROFILE_RELEASE_LTO" \
     --arg units "$CARGO_PROFILE_RELEASE_CODEGEN_UNITS" --arg opt "$CARGO_PROFILE_RELEASE_OPT_LEVEL" \
-    --arg binary "$(digest target/release/zellij)" --arg event "$GITHUB_EVENT_NAME" \
+    --arg binary "$binary_hash" --arg event "$GITHUB_EVENT_NAME" \
     --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
     '{schema:1,repository:$repo,commit:$commit,tree:$tree,run:$run,event:$event,
       upstream:{repository:"zellij-org/zellij",tag:$tag,commit:$upstream},

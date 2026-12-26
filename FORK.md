@@ -19,7 +19,7 @@ The widget rule matches a path suffix. Moving or renaming the widget can bypass 
 
 ## Roadmap
 
-See the [NIST security roadmap](SECURITY-ROADMAP.md) for priorities, control mappings, acceptance tests and release criteria. The desktop reader, widget WASI access and Kitty placement tests run before packaging. Snapshot and index tests also run under two umasks. The next review covers release provenance. Track progress in the roadmap alongside the implementing commits.
+See the [NIST security roadmap](SECURITY-ROADMAP.md) for priorities, control mappings, acceptance tests and release criteria. The desktop reader, widget WASI access and Kitty placement tests run before packaging. Snapshot and index tests also run under two umasks. The release workflow records the inputs and signs pushes to the personal branch. The next review covers IPC resource limits. Track progress in the roadmap alongside the implementing commits.
 
 When updating the upstream base, compare each downstream change with upstream behavior. Retire redundant patches only after their regression tests pass. Keep the last working build available for rollback.
 
@@ -29,7 +29,33 @@ Use [Linux terminal build](https://github.com/Dantiox/zellij/actions/workflows/t
 
 Every Tuesday at 04:37 UTC, Actions checks the latest stable release from `zellij-org/zellij`. When a newer version is available, a disposable checkout applies the downstream source delta using a three-way merge. The job stops on conflicts, lockfile drift or test failure. A successful candidate remains a review artifact. No job can push commits, tag a release or install software on a workstation. The next weekly check retries until the base is updated. Check the Actions tab if scheduled workflows are paused due to repository inactivity.
 
-Each successful build provides a 30-day artifact with a Linux x86-64 GNU/Linux archive, license notices, SHA-256 checksum, build identifiers and the candidate delta (empty on regular branch builds). Download the artifact from a trusted run, extract the outer zip and run `sha256sum --strict -c SHA256SUMS` before unpacking the tarball. The checksum detects corruption. It does not authenticate the publisher. Use only reviewed builds from this fork. Pull request artifacts may contain untrusted code.
+Each successful build produces a 30-day Actions ZIP containing a Linux x86-64 archive and SHA-256 checksum. The archive includes the binary, license notices and a `build-info` directory. Its manifest records the upstream and downstream commits, source tree, build profile, runner image, tool versions, run URL and file hashes. The accompanying patch is the complete difference from the selected upstream commit. The directory also includes the audited lockfile and RustSec report.
+
+### Verify a personal build
+
+Only pushes to `Dantiox/zellij` on `refs/heads/personal` enter the dedicated GitHub attestation job. The signing job receives the archive digest and never executes the binary. Pull requests, manual runs and scheduled update candidates are unsigned. The public Sigstore transparency log is permanent. Attestation identifies the workflow producing a digest. It does not certify the safety of the source or dependencies.
+
+Use a reviewed copy of this repository, a current authenticated GitHub CLI, jq, unzip and GNU coreutils. Choose the full commit hash independently from the reviewed branch. Use the numeric artifact ID from the download URL of the Linux build and the **original ZIP** from GitHub Actions. Never run verification code taken from the downloaded archive.
+
+```bash
+set -euo pipefail
+bash .github/scripts/verify-build.sh "$artifact_id" "$reviewed_commit" "$downloaded_zip"
+```
+
+The verifier checks the GitHub run, repository, branch, workflow, original ZIP digest, inner archive attestation and manifest hashes. Keep the separately downloadable `zellij-attestation-*` bundle with the archive for long-term verification. After Actions artifacts expire, the following verifies the retained tarball with its saved bundle and the expected workflow identity.
+
+```bash
+set -euo pipefail
+gh attestation verify zellij-x86_64-unknown-linux-gnu.tar.gz \
+  --bundle zellij.sigstore.json --repo Dantiox/zellij \
+  --signer-workflow Dantiox/zellij/.github/workflows/terminal.yml \
+  --source-ref refs/heads/personal --source-digest "$reviewed_commit" \
+  --deny-self-hosted-runners
+```
+
+Keep a known working binary and its matching source outside Actions before promotion. Verify their hashes and test rollback with a disposable launcher. The workflow never changes a workstation installation.
+
+### Build locally
 
 The runner uses Ubuntu 24.04 and Rust 1.100.1. Runtime libraries include glibc and libseccomp. For a local build with the same profile and the development libraries listed in [the workflow](.github/workflows/terminal.yml), run:
 

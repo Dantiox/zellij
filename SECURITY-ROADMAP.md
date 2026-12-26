@@ -14,7 +14,7 @@ The [workflow](.github/workflows/terminal.yml) tests the filter in isolation, bu
 | --- | --- | --- | --- |
 | [R1](#r1) | Regression tests for shipped restrictions | SA-11, AC-6 | Tests added |
 | [R2](#r2) | Private saved sessions | SC-28, AC-3 | Linux snapshots and index tested |
-| [R3](#r3) | Release provenance and dependency review | SI-7, SI-2 | Partial |
+| [R3](#r3) | Release provenance and dependency review | SI-7, SI-2 | Verification workflow added |
 | [R4](#r4) | Bounded IPC and authorization review | SI-10, SC-5, AC-3 | Planned |
 | [R5](#r5) | SELinux pilot for the optional indicator | AC-6, CM-7 | Research |
 | [R6](#r6) | Separate IPC parser process | SC-39, SC-3 | Research |
@@ -49,10 +49,12 @@ The [reader fixture](zellij-terminal/src/window/reader_tests.rs) uses the produc
 
 **Make a candidate traceable to its inputs.** SSDF PS.2, PS.3 and RV.1. A checksum delivered with an archive can detect corruption. A compromised publisher could replace both.
 
-- [ ] Record upstream tag and commit, fork commit, applied delta digest, lockfile digest, toolchain, build flags, runner image and artifact digest. Verify that the selected tag resolves to the recorded upstream commit.
-- [ ] Run a pinned dependency audit on the actual candidate lockfile. Distinguish findings from unavailable advisory data. Require review for either condition. Record exceptions with a rationale and review date.
-- [ ] Evaluate artifact attestations in a separate trusted release job. Keep pull request jobs read-only and free of signing credentials. Test verification against the expected repository and workflow, including a modified archive and an unexpected producer.
-- [ ] Retain the previous reviewed binary and corresponding source outside expiring CI artifacts. Rehearse rollback in an isolated environment before changing local installation behavior.
+- [x] Record the upstream tag, resolved commit, fork commit, staged tree and exact delta, lockfile, compiler, profile and runner image. Compare the advertised tag with the fetched commit and enforce the reviewed base pin. This checks consistency, not a maintainer signature.
+- [x] Verify the pinned cargo-audit 0.23.0 release archive by SHA-256 before use. Audit the selected lockfile outside the source directory. Stop on vulnerabilities, unsound or yanked packages, unavailable data or invalid reports. Unmaintained packages are reported for review. No advisory exceptions are configured. Any exception requires a rationale and review date.
+- [x] Restrict [attestation](FORK.md#verify-a-personal-build) to a fresh GitHub-hosted job on pushes to the personal branch. Other jobs have read-only repository access. The workflow attests the inner tarball including its build evidence.
+- [x] Keep the previous reviewed binary with matching source and hashes in local storage. Rehearse switching back in a disposable directory and check configuration parsing. Repeat this before each promotion.
+
+The build job controls the artifact bytes and the digest it submits. Review workflow changes as carefully as code changes. A signature alone cannot establish that the builder or dependency sources were uncompromised. Verify with a modified file and an unexpected producer whenever the signing policy changes.
 
 ## R4
 
