@@ -1,0 +1,83 @@
+# Security roadmap for the Linux desktop fork
+
+This plan uses [NIST SP 800-53 Rev. 5, release 5.2.0](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final) to select security objectives and [NIST SP 800-218, SSDF 1.1](https://csrc.nist.gov/pubs/sp/800/218/final) to guide development and release checks. The implementation choices and acceptance criteria below belong to this fork. No compliance assessment has been performed.
+
+**Start with R1.** Protect the existing behavior with repeatable tests before changing permissions or IPC. Keep one launch path for normal use and administration. A change that requires switching profiles to use SSH, Git, containers or system administration fails the compatibility check.
+
+## Baseline and limits
+
+At [83aa522](https://github.com/Dantiox/zellij/commit/83aa522a9e7d57877fe618ada5339b55e1d02bff), Linux x86-64 graphical IPC readers have a thread-local seccomp filter. Threads still share memory and descriptors. The widget restriction depends on a path suffix and covers WASI resources only. The desktop build excludes the web server. See [current behavior](FORK.md#security-boundaries).
+
+The [workflow](.github/workflows/terminal.yml) tests the filter in isolation, builds with a locked dependency graph, checks the version and libseccomp linkage, and packages a checksum. A successful build alone leaves desktop behavior, peer authorization and publisher identity unverified.
+
+| Order | Proposed work | NIST SP 800-53 | Status |
+| --- | --- | --- | --- |
+| [R1](#r1) | Regression tests for shipped restrictions | SA-11, AC-6 | Partial |
+| [R2](#r2) | Private saved sessions | SC-28, AC-3 | Planned |
+| [R3](#r3) | Release provenance and dependency review | SI-7, SI-2 | Partial |
+| [R4](#r4) | Bounded IPC and authorization review | SI-10, SC-5, AC-3 | Planned |
+| [R5](#r5) | SELinux pilot for the optional indicator | AC-6, CM-7 | Research |
+| [R6](#r6) | Separate IPC parser process | SC-39, SC-3 | Research |
+
+## R1
+
+**First commit — test the production reader path.** SSDF PW.8. A standalone filter test can stay green when a refactor stops calling the filter. Exercise the actual reader initialization with a disposable connection and a recording file. Keep the existing isolated test for fast feedback.
+
+- [ ] Verify that each of two windows starts a restricted reader before consuming messages. Confirm existing channel traffic and recording still work. Verify denial of a new file open and socket creation on the reader, with a successful control operation on the main thread.
+- [ ] Simulate filter setup failure in a test fixture. Require that connection to close before reading data. Keep the other window usable.
+- [ ] Run a synthetic WASI fixture with fake environment values and temporary directories. Verify cache access and absence of host, data, temporary directory and inherited environment access for the selected widget. Include an ordinary plugin as a control.
+- [ ] Run both Kitty placement regressions. Save test names, counts and results. Fail if a renamed test filter selects zero tests.
+
+Require the first two checks on Linux CI before accepting a reader refactor. Keep real desktop tests in the promotion checklist below until automated.
+
+## R2
+
+**Reduce disclosure of saved commands, arguments and paths.** SSDF PW.9. Inventory every writer, including temporary files and atomic replacements. Check existing permissions and ownership before deciding whether migration is needed.
+
+- [ ] Create private session directories with mode 0700 and regular metadata files with mode 0600 or stricter from creation. Keep the shell's umask unchanged.
+- [ ] Test create, save, restore and replacement under umasks 0022 and 0077 using synthetic commands. Test existing layouts and symlinks in a disposable cache. Never follow a symlink to change permissions outside the intended tree.
+- [ ] Preserve the confirmation before replaying saved commands. Keep screen and scrollback capture opt-in. Document which command arguments still reach disk.
+
+File modes restrict other accounts. Processes running under the same UID may still read the files. Defer bulk changes to existing caches until rollback and ownership handling are tested.
+
+## R3
+
+**Make a candidate traceable to its inputs.** SSDF PS.2, PS.3 and RV.1. A checksum delivered with an archive can detect corruption. A compromised publisher could replace both.
+
+- [ ] Record upstream tag and commit, fork commit, applied delta digest, lockfile digest, toolchain, build flags, runner image and artifact digest. Verify that the selected tag resolves to the recorded upstream commit.
+- [ ] Run a pinned dependency audit on the actual candidate lockfile. Distinguish findings from unavailable advisory data. Require review for either condition. Record exceptions with a rationale and review date.
+- [ ] Evaluate artifact attestations in a separate trusted release job. Keep pull request jobs read-only and free of signing credentials. Test verification against the expected repository and workflow, including a modified archive and an unexpected producer.
+- [ ] Retain the previous reviewed binary and corresponding source outside expiring CI artifacts. Rehearse rollback in an isolated environment before changing local installation behavior.
+
+## R4
+
+**Keep one faulty connection from exhausting resources or gaining extra authority.** SSDF PW.1 and PW.8. First map GUI, CLI, server and widget channels, their allowed operations, existing limits and failure handling. Record which checks already exist.
+
+- [ ] Measure legitimate large pastes, Kitty images, recordings and restores. Use those measurements to propose byte and queue limits. Account for aggregate memory across connections.
+- [ ] In disposable fixtures test boundary sizes, incomplete messages and slow consumers. Require bounded memory, a responsive second session and predictable cleanup. Check lengths before allocation wherever the protocol permits.
+- [ ] Document socket ownership, peer checks and permitted operations by connection state. Test normal CLI automation and reject operations outside that contract. A matching UID alone cannot distinguish trusted automation from another process under that UID.
+
+## R5
+
+**Assess the cost and benefit of a dedicated SELinux domain.** The optional indicator lives outside this repository. Run the pilot in a disposable enforcing VM with a synthetic cache. Compare against existing systemd restrictions first.
+
+- [ ] List required sensor reads, power events, cache writes and session notifications. Verify that SSH keys and unrelated home files are inaccessible to the indicator. Check whether its IPC access still allows arbitrary session control.
+- [ ] Test startup, suspend, resume, updates and removal. Review denials individually. Keep the login mapping unchanged. Drop the proposal if it requires recurring manual policy edits or adds no measurable restriction.
+
+## R6
+
+**Evaluate isolating the parser address space.** SSDF PW.1 and PW.2. Compare a prototype with the existing reader on identical hardware and workloads.
+
+- [ ] Specify the helper's inherited descriptors, privileges and output protocol. Validate results in the parent. Check that helper failure leaves unrelated windows and shell processes usable.
+- [ ] Record baseline and candidate p50/p95/p99 frame times, input latency, CPU time, peak memory and idle wakeups at 60 and 120 Hz. Measure actual presentation separately from the compositor's advertised refresh rate.
+- [ ] Set acceptable regression limits from repeated baseline runs before comparing results. Keep the prototype off the default path until the isolation gain and performance trade-off are documented.
+
+## Promotion checklist
+
+Use disposable sessions, synthetic data and temporary credentials. Never publish terminal recordings, real commands, private keys or raw environment dumps.
+
+1. Link the commit and CI run. Record the exact tests and any skipped checks. Separate failures from missing infrastructure.
+2. Check two windows, tabs, pane resizing, clipboard, recording, session restoration, working directory and exit status. Verify Kitty placement deletion and output changes between monitors.
+3. Check SSH, SFTP, Git signing, cold rootless Podman startup and a disposable container. Verify the shell's original privilege settings. Test run0 interactively on an appropriate host without capturing credentials.
+4. Compare against the previous reviewed build. Keep installation manual until provenance and rollback checks pass. If a check fails, preserve the last working version.
+5. Update the status table and [fork notes](FORK.md) with the evidence, residual risk and any upstream replacement. Mark an item complete only when its acceptance checks pass.

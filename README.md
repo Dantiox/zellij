@@ -1,4 +1,4 @@
-> **[Downstream Linux terminal build](FORK.md)** · [Builds](https://github.com/Dantiox/zellij/actions/workflows/terminal.yml) · [Roadmap](FORK.md#roadmap)
+> **[Downstream Linux terminal build](FORK.md)** · [Builds](https://github.com/Dantiox/zellij/actions/workflows/terminal.yml) · [NIST security roadmap](SECURITY-ROADMAP.md)
 > Based on Zellij v0.46.2 with Wayland, Kitty graphics and isolation changes. The upstream README follows.
 
 <h1 align="center">

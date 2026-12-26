@@ -18,13 +18,7 @@ The widget rule matches a path suffix. Moving or renaming the widget can bypass 
 
 ## Roadmap
 
-The following work is proposed. Each item needs independent verification before release.
-
-1. **Expand automated checks.** Exercise the reader filter and widget permissions alongside graphics tests. Test multi-window startup, clipboard, recording, session restoration and command exit codes in a disposable desktop. Verify SSH, Git signing and rootless Podman with temporary credentials and isolated fixtures on a compatible runner.
-2. **Protect saved state.** Create private session directories and metadata files with modes `0700` and `0600` respectively. Preserve shell umasks and session restoration. Review how command arguments are retained.
-3. **Bound IPC resource use.** Review existing size checks and queue limits. Validate lengths before allocation, contain failures to one connection and test large pastes, images and restored sessions.
-4. **Evaluate SELinux confinement.** Start with the optional power indicator service. Measure what a policy adds to existing service restrictions and verify that normal desktop use requires no manual profile switches.
-5. **Prototype process isolation.** Move parsing into a separate process with minimal inherited descriptors. Validate its output in the receiving process. Measure frame pacing, memory use and input latency at high refresh rates before deciding whether to ship it.
+See the [NIST security roadmap](SECURITY-ROADMAP.md) for priorities, control mappings, acceptance tests and release criteria. The next change is an integration test of the production IPC reader. Track progress in the roadmap alongside the implementing commits.
 
 When updating the upstream base, compare each downstream change with upstream behavior. Retire redundant patches only after their regression tests pass. Keep the last working build available for rollback.
 
