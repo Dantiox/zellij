@@ -1,0 +1,77 @@
+name: Linux terminal build
+
+on:
+  push:
+    branches: [personal]
+  pull_request:
+    branches: [personal]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-terminal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libssl-dev libcurl4-openssl-dev libseccomp-dev \
+            libwayland-dev libxkbcommon-dev libfontconfig1-dev libxcb1-dev
+          rustup toolchain install 1.100.1 --profile minimal
+          echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
+
+      - name: Test the IPC filter in isolation
+        run: |
+          set -euo pipefail
+          rustc --edition=2021 --test -o "$RUNNER_TEMP/ipc-filter-test" - <<'RS'
+          #[path = "zellij-terminal/src/window/ipc_filter.rs"]
+          mod ipc_filter;
+          RS
+          timeout 30 "$RUNNER_TEMP/ipc-filter-test"
+
+      - name: Build with the locked dependency graph and no web server
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --no-default-features \
+            --features plugins_from_target,terminal --bin zellij
+          timeout 15 target/release/zellij --version
+          readelf -d target/release/zellij | grep -F 'Shared library: [libseccomp.so.2]'
+
+      - name: Package terminal and license notices
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          tar -czf dist/zellij-x86_64-unknown-linux-gnu.tar.gz \
+            LICENSE.md THIRD_PARTY_LICENSES.md -C target/release zellij
+          cd dist
+          sha256sum zellij-x86_64-unknown-linux-gnu.tar.gz > SHA256SUMS
+          sha256sum --strict -c SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zellij-linux-x86_64-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

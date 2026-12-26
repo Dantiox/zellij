@@ -1,3 +1,6 @@
+> **[Downstream Linux terminal build](FORK.md)** · [Builds](https://github.com/Dantiox/zellij/actions/workflows/terminal.yml) · [Roadmap](FORK.md#roadmap)
+> Based on Zellij v0.46.2 with Wayland, Kitty graphics and isolation changes. The upstream README follows.
+
 <h1 align="center">
   <br>
   <img src="https://raw.githubusercontent.com/zellij-org/zellij/main/assets/logo.png" alt="logo" width="200">
