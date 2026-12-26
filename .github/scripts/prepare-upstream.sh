@@ -12,7 +12,7 @@ timeout 240 git fetch --no-tags --depth=1 "$remote" "$base" "refs/tags/$tag:refs
 target=$(git rev-parse 'refs/downstream/candidate^{commit}')
 git switch --detach "$target"
 # Preserve upstream metadata. Only the downstream source delta belongs in the candidate.
-git diff --binary --full-index "$base" "$fork" -- . ':!.github' ':!README.md' ':!FORK.md' |
+git diff --binary --full-index "$base" "$fork" -- . ':!.github' ':!README.md' ':!FORK.md' ':!SECURITY-ROADMAP.md' |
     git apply --3way --index
 git diff --cached --check
 echo "Upstream $tag ($target) with downstream changes from $fork" >> "$GITHUB_STEP_SUMMARY"

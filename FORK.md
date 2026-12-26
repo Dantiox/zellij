@@ -18,7 +18,7 @@ The widget rule matches a path suffix. Moving or renaming the widget can bypass 
 
 ## Roadmap
 
-See the [NIST security roadmap](SECURITY-ROADMAP.md) for priorities, control mappings, acceptance tests and release criteria. The next change is an integration test of the production IPC reader. Track progress in the roadmap alongside the implementing commits.
+See the [NIST security roadmap](SECURITY-ROADMAP.md) for priorities, control mappings, acceptance tests and release criteria. The desktop reader, widget WASI access and Kitty placement tests run before packaging. The next target is private saved sessions. Track progress in the roadmap alongside the implementing commits.
 
 When updating the upstream base, compare each downstream change with upstream behavior. Retire redundant patches only after their regression tests pass. Keep the last working build available for rollback.
 

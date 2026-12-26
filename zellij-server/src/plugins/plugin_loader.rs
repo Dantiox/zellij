@@ -584,3 +584,6 @@ fn create_optimized_store_limits() -> StoreLimits {
         .trap_on_grow_failure(true) // Fail fast on resource exhaustion
         .build()
 }
+
+#[cfg(test)]
+mod widget_tests;

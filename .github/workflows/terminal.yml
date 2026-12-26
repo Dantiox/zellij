@@ -66,6 +66,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # Switching to the upstream tree replaces .github, so keep the test driver.
+      - name: Preserve downstream test driver
+        run: cp .github/scripts/test-downstream.sh "$RUNNER_TEMP/test-downstream.sh"
+
       - name: Apply downstream changes to the newer stable tag
         if: needs.select.outputs.tag != 'personal'
         env:
@@ -78,7 +82,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config libssl-dev libcurl4-openssl-dev libseccomp-dev \
-            libwayland-dev libxkbcommon-dev libfontconfig1-dev libxcb1-dev
+            libwayland-dev libxkbcommon-dev libfontconfig1-dev libxcb1-dev xvfb xauth libxkbcommon-x11-0
           rustup toolchain install 1.100.1 --profile minimal
           echo "RUSTUP_TOOLCHAIN=1.100.1" >> "$GITHUB_ENV"
 
@@ -90,6 +94,9 @@ jobs:
           mod ipc_filter;
           RS
           timeout 30 "$RUNNER_TEMP/ipc-filter-test"
+
+      - name: Check the desktop reader, widget WASI access and Kitty placements
+        run: xvfb-run -a bash "$RUNNER_TEMP/test-downstream.sh"
 
       - name: Build with the locked dependency graph and no web server
         run: |

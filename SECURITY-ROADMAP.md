@@ -2,7 +2,7 @@
 
 This plan uses [NIST SP 800-53 Rev. 5, release 5.2.0](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final) to select security objectives and [NIST SP 800-218, SSDF 1.1](https://csrc.nist.gov/pubs/sp/800/218/final) to guide development and release checks. The implementation choices and acceptance criteria below belong to this fork. No compliance assessment has been performed.
 
-**Start with R1.** Protect the existing behavior with repeatable tests before changing permissions or IPC. Keep one launch path for normal use and administration. A change that requires switching profiles to use SSH, Git, containers or system administration fails the compatibility check.
+**Working rule.** Protect the existing behavior with repeatable tests before changing permissions or IPC. Keep one launch path for normal use and administration. A change that requires switching profiles to use SSH, Git, containers or system administration fails the compatibility check.
 
 ## Baseline and limits
 
@@ -12,7 +12,7 @@ The [workflow](.github/workflows/terminal.yml) tests the filter in isolation, bu
 
 | Order | Proposed work | NIST SP 800-53 | Status |
 | --- | --- | --- | --- |
-| [R1](#r1) | Regression tests for shipped restrictions | SA-11, AC-6 | Partial |
+| [R1](#r1) | Regression tests for shipped restrictions | SA-11, AC-6 | Tests added |
 | [R2](#r2) | Private saved sessions | SC-28, AC-3 | Planned |
 | [R3](#r3) | Release provenance and dependency review | SI-7, SI-2 | Partial |
 | [R4](#r4) | Bounded IPC and authorization review | SI-10, SC-5, AC-3 | Planned |
@@ -21,21 +21,23 @@ The [workflow](.github/workflows/terminal.yml) tests the filter in isolation, bu
 
 ## R1
 
-**First commit — test the production reader path.** SSDF PW.8. A standalone filter test can stay green when a refactor stops calling the filter. Exercise the actual reader initialization with a disposable connection and a recording file. Keep the existing isolated test for fast feedback.
+**Test the production reader path.** SSDF PW.8. A standalone filter test can stay green when a refactor stops calling the filter. Exercise the actual reader initialization with a disposable connection and a recording file. Keep the existing isolated test for fast feedback.
 
-- [ ] Verify that each of two windows starts a restricted reader before consuming messages. Confirm existing channel traffic and recording still work. Verify denial of a new file open and socket creation on the reader, with a successful control operation on the main thread.
-- [ ] Simulate filter setup failure in a test fixture. Require that connection to close before reading data. Keep the other window usable.
-- [ ] Run a synthetic WASI fixture with fake environment values and temporary directories. Verify cache access and absence of host, data, temporary directory and inherited environment access for the selected widget. Include an ordinary plugin as a control.
-- [ ] Run both Kitty placement regressions. Save test names, counts and results. Fail if a renamed test filter selects zero tests.
+- [x] Verify two concurrent desktop connections start restricted readers before consuming messages. Confirm existing channel traffic and recording still work. Verify denial of a new file open and socket creation on the reader, with a successful control operation on the main thread.
+- [x] Simulate filter setup failure in a test fixture. Require that connection to close before reading data. Keep the other window usable.
+- [x] Run a synthetic WASI fixture with temporary directories and a cache marker. Check the environment count without reading its values. Verify cache access and absence of host, data, temporary directory and inherited environment access for the selected widget. Include an ordinary plugin as a control.
+- [x] Run both Kitty placement regressions. Save test names, counts and results. Fail if a renamed test filter selects zero tests.
 
-Require the first two checks on Linux CI before accepting a reader refactor. Keep real desktop tests in the promotion checklist below until automated.
+Run `bash .github/scripts/test-downstream.sh` from the repository root with Wayland or X11 available. CI uses Xvfb. The driver requires all four exact test names to pass, including the desktop test which is otherwise ignored on headless systems.
+
+The [reader fixture](zellij-terminal/src/window/reader_tests.rs) uses the production thread launcher and window proxies with local test peers. The failure fixture injects a setup error through the sink interface. It does not force the kernel to fail. Rendering two visible windows remains on the promotion checklist. The [WASI probe](zellij-server/src/plugins/plugin_loader/widget_tests.rs) checks the real loader with a small guest module.
 
 ## R2
 
-**Reduce disclosure of saved commands, arguments and paths.** SSDF PW.9. Inventory every writer, including temporary files and atomic replacements. Check existing permissions and ownership before deciding whether migration is needed.
+**Reduce disclosure of saved commands, arguments and paths.** SSDF PW.9. The first target is [write_session_state_to_disk](zellij-server/src/background_jobs.rs). It writes metadata, layout and optional pane content files under the session ID. Preserve the unchanged-content fast path. Session age currently uses the layout file creation time where available, so test age reporting before replacing inodes. Legacy session IDs may be names. The SQLite session index and sidecars require a separate review. Check existing permissions and ownership before deciding whether migration is needed.
 
 - [ ] Create private session directories with mode 0700 and regular metadata files with mode 0600 or stricter from creation. Keep the shell's umask unchanged.
-- [ ] Test create, save, restore and replacement under umasks 0022 and 0077 using synthetic commands. Test existing layouts and symlinks in a disposable cache. Never follow a symlink to change permissions outside the intended tree.
+- [ ] Test create, save, restore and replacement under umasks 0022 and 0077 using synthetic commands. Test legacy IDs, session age, existing layouts and symlinks in a disposable cache. Never follow a symlink to change permissions outside the intended tree.
 - [ ] Preserve the confirmation before replaying saved commands. Keep screen and scrollback capture opt-in. Document which command arguments still reach disk.
 
 File modes restrict other accounts. Processes running under the same UID may still read the files. Defer bulk changes to existing caches until rollback and ownership handling are tested.

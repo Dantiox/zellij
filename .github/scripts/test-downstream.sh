@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Run from the workspace root. Keep the server test build small on hosted runners.
+set -euo pipefail
+exec </dev/null
+
+tests=(
+    plugins::plugin_loader::widget_tests::widget_preopens_only_cache_and_inherits_no_environment
+    panes::kitty_graphics::grid_state::grid_state_tests::virtual_placements::deleting_one_virtual_placement_keeps_the_other_image_reference
+    panes::kitty_graphics::parser::parser_tests::unknown_unicode_placement_modes_are_not_treated_as_placeholders
+)
+export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
+export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
+
+# Cargo succeeds when a filter no longer matches. Check every exact name.
+run_checked() {
+    local package="$1" mode="$2" results test_name
+    shift 2
+    local flags=()
+    if [[ "$mode" == ignored ]]; then flags+=(--ignored); fi
+    results=$(timeout 1800 cargo test --locked -p "$package" --lib --no-default-features \
+        -- --exact --format pretty --color never "${flags[@]}" "$@") || {
+        printf '%s\n' "$results" >&2
+        return 1
+    }
+    printf '%s\n' "$results"
+    for test_name in "$@"; do
+        if ! grep -Fxq "test $test_name ... ok" <<<"$results"; then
+            printf 'Missing passing regression test: %s\n' "$test_name" >&2
+            return 1
+        fi
+    done
+}
+
+run_checked zellij-terminal ignored window::reader_tests::desktop_readers_enforce_policy_before_receiving
+run_checked zellij-server normal "${tests[@]}"
