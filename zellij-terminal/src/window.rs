@@ -284,7 +284,8 @@ struct Timing {
     blink: BlinkPhase,
     blink_since: Instant,
     pacer: Pacer,
-    display_checked: Instant,
+    display_recheck: Instant,
+    awaiting_first_present: bool,
 }
 
 struct Placement {

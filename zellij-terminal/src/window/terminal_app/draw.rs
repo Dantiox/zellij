@@ -8,7 +8,7 @@ use crate::window::App;
 use crate::window::BLINK_INTERVAL;
 use crate::window::DISPLAY_RECHECK;
 use glutin::prelude::*;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use zellij_utils::input::terminal::PaddingColor;
 
 impl App {
@@ -73,11 +73,24 @@ impl App {
             .as_ref()
             .and_then(|surfaces| refresh_millihertz(&surfaces.window));
         self.timing.pacer.follow_refresh(millihertz);
-        self.timing.display_checked = Instant::now();
+        // Wayland may deliver wl_surface.enter only after the first buffer
+        // commit. Retry on active frames without waking an idle window.
+        self.timing.display_recheck = Instant::now()
+            + if millihertz.is_some() {
+                DISPLAY_RECHECK
+            } else {
+                Duration::from_millis(50)
+            };
+        if std::env::var("ZELLIJ_REFRESH_DEBUG").as_deref() == Ok("1") {
+            eprintln!(
+                "zellij-terminal: refresh_mHz={millihertz:?} interval={:?}",
+                self.timing.pacer.interval()
+            );
+        }
     }
 
     pub(in crate::window) fn follow_display_occasionally(&mut self) {
-        if Instant::now().duration_since(self.timing.display_checked) < DISPLAY_RECHECK {
+        if Instant::now() < self.timing.display_recheck {
             return;
         }
         self.follow_display();
@@ -149,6 +162,14 @@ impl App {
         );
         if let Err(e) = surfaces.surface.swap_buffers(&surfaces.context) {
             report!("buffer swap failed: {}", e);
+        } else if self.wayland {
+            if self.timing.awaiting_first_present {
+                self.timing.awaiting_first_present = false;
+                self.follow_display();
+            } else {
+                // A move between equal-scale outputs need not generate Moved.
+                self.follow_display_occasionally();
+            }
         }
         self.timing.pacer.drawn(Instant::now());
     }

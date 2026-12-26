@@ -349,7 +349,8 @@ impl Rendering {
                 blink: BlinkPhase::On,
                 blink_since: Instant::now(),
                 pacer: Pacer::new(None),
-                display_checked: Instant::now(),
+                display_recheck: Instant::now(),
+                awaiting_first_present: true,
             },
             placement: Placement {
                 startup: self.startup,

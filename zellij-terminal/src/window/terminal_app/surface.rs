@@ -58,6 +58,7 @@ impl App {
         self.placement.shown = Shown::of(self.placement.startup.mode);
         self.placement.windowed_cells = (self.placement.startup.cols, self.placement.startup.rows);
         self.placement.windowed_known = self.placement.startup.mode == StartupMode::Windowed;
+        self.timing.awaiting_first_present = true;
         self.follow_display();
         self.schedule_draw();
         self.rescale(scale);
