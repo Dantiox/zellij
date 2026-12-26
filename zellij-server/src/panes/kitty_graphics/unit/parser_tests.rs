@@ -463,3 +463,9 @@ fn chunked_upload_exceeding_payload_cap_is_rejected() {
     assert_eq!(err.code, KittyErrorCode::Einval);
     assert!(!parser.has_pending());
 }
+
+#[test]
+fn unknown_unicode_placement_modes_are_not_treated_as_placeholders() {
+    let err = parse_control_data(b"a=p,i=7,U=2").unwrap_err();
+    assert_eq!(err.code, KittyErrorCode::Enotsupported);
+}

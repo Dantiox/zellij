@@ -523,6 +523,31 @@ mod virtual_placements {
     }
 
     #[test]
+    fn deleting_one_virtual_placement_keeps_the_other_image_reference() {
+        let mut grid = test_grid();
+        let mut first = virtual_transmit_command(7, 20, 5);
+        first.placement_id = Some(1);
+        grid.register_virtual_transmit(&first).unwrap();
+        let second = KittyCommand {
+            action: KittyAction::Display,
+            image_id: Some(7),
+            placement_id: Some(2),
+            unicode_placeholder: true,
+            ..Default::default()
+        };
+        grid.register_virtual_display(&second).unwrap();
+        let mut delete = delete_command('I', Some(7));
+        delete.placement_id = Some(1);
+        grid.delete(&delete, (0, 0), (10, 10), 0).unwrap();
+        assert!(grid.virtual_placement(7, 1).is_none());
+        let id = grid.virtual_placement(7, 2).unwrap().internal_id;
+        assert_eq!(grid.kitty_image_store.borrow().refcount(id), Some(1));
+        delete.placement_id = Some(2);
+        grid.delete(&delete, (0, 0), (10, 10), 0).unwrap();
+        assert_eq!(grid.kitty_image_store.borrow().refcount(id), None);
+    }
+
+    #[test]
     fn id_and_range_deletes_remove_virtual_placements() {
         let mut grid = test_grid();
         grid.register_virtual_transmit(&virtual_transmit_command(7, 20, 5))

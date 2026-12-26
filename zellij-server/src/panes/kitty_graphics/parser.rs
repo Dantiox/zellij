@@ -499,8 +499,12 @@ pub fn parse_control_data(control: &[u8]) -> Result<KittyCommand, KittyError> {
             },
             b"U" => match parse_u32(value) {
                 Some(0) => {},
+                Some(1) => command.unicode_placeholder = true,
                 Some(_) => {
-                    command.unicode_placeholder = true;
+                    return Err(echo.error(
+                        KittyErrorCode::Enotsupported,
+                        "unsupported Unicode placement mode",
+                    ));
                 },
                 None => {
                     return Err(echo.error(KittyErrorCode::Einval, "invalid value for key 'U'"));

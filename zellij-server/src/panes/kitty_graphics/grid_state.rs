@@ -771,13 +771,12 @@ impl KittyGrid {
             match lower {
                 'i' | 'n' => {
                     let target = target_image_id.unwrap();
-                    let no_surviving = !self
-                        .placements
-                        .iter()
-                        .any(|placement| placement.image_id == target);
-                    if no_surviving {
-                        if let Some(internal) = self.image_ids.get(&target).copied() {
-                            self.kitty_image_store.borrow_mut().free(internal);
+                    // A virtual placement also holds a reference to the image.
+                    // A final free is only needed for an unplaced transmission.
+                    if let Some(internal) = self.image_ids.get(&target).copied() {
+                        let mut store = self.kitty_image_store.borrow_mut();
+                        if store.refcount(internal) == Some(0) {
+                            store.free(internal);
                         }
                     }
                 },
