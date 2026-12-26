@@ -191,7 +191,9 @@ pub fn get_resurrectable_sessions() -> Vec<(String, Duration)> {
                     let ctime = std::fs::metadata(&layout_file_name)
                         .ok()
                         .and_then(|metadata| {
-                            metadata.created().ok().or_else(|| metadata.modified().ok())
+                            session_index::layout_creation_time(&layout_file_name, &metadata)
+                                .or_else(|_| metadata.modified())
+                                .ok()
                         });
                     let elapsed_duration = ctime
                         .map(|ctime| {

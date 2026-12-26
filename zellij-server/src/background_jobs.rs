@@ -1316,7 +1316,7 @@ struct FileTimes {
 fn read_file_times(path: &Path) -> std::io::Result<FileTimes> {
     let metadata = std::fs::metadata(path)?;
     Ok(FileTimes {
-        created: metadata.created(),
+        created: zellij_utils::session_index::layout_creation_time(path, &metadata),
         modified: metadata.modified(),
     })
 }

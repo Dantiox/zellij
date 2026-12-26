@@ -13,7 +13,7 @@ The [workflow](.github/workflows/terminal.yml) tests the filter in isolation, bu
 | Order | Proposed work | NIST SP 800-53 | Status |
 | --- | --- | --- | --- |
 | [R1](#r1) | Regression tests for shipped restrictions | SA-11, AC-6 | Tests added |
-| [R2](#r2) | Private saved sessions | SC-28, AC-3 | Linux snapshot writer implemented |
+| [R2](#r2) | Private saved sessions | SC-28, AC-3 | Linux snapshots and index tested |
 | [R3](#r3) | Release provenance and dependency review | SI-7, SI-2 | Partial |
 | [R4](#r4) | Bounded IPC and authorization review | SI-10, SC-5, AC-3 | Planned |
 | [R5](#r5) | SELinux pilot for the optional indicator | AC-6, CM-7 | Research |
@@ -39,10 +39,11 @@ The [reader fixture](zellij-terminal/src/window/reader_tests.rs) uses the produc
 - [x] Create per-session directories and regular snapshot files with modes 0700 and 0600 or stricter. Preserve the shell umask. Narrow permissions on owned state as it is saved, including unchanged snapshots.
 - [x] Test creation and updates under umasks 0022 and 0077, legacy session IDs, layout parsing, stable inode and modification time for unchanged data, and rejected links in an isolated cache.
 - [x] Run a local release build in a disposable two-tab session. Save, stop and restore it. Check pane geometry, modes on disk and that a shell can still run an allocator compatibility wrapper. This desktop check is separate from CI.
-- [ ] Review the separate SQLite session index and sidecars. Inventory retained arguments and confirm the default replay and screen capture settings on each new upstream version.
-- [ ] Evaluate crash-safe updates without changing the displayed age of saved sessions. The current writer updates files in place because resurrection uses the layout creation time where available. A crash can interrupt a write.
+- [x] Check [index creation](zellij-utils/src/session_index.rs) with the first connection still open. A clean database under umask 0022 previously left its first WAL at 0644. Publish the empty database at 0600 before SQLite opens it. Check the database, WAL and SHM under both masks, legacy schema upgrades, backfill, parent aliases and simultaneous connections.
+- [x] Review [command serialization](zellij-utils/src/session_serialization.rs). Command names, arguments and paths can be saved as plain text. The serializer sets `start_suspended true` for command panes. The CLI provides an explicit `--force-run-commands` override. [Screen capture](zellij-server/src/screen.rs) defaults to off. Recheck these choices on upstream updates.
+- [x] Write changed snapshot files privately in the same directory, sync and rename them, then sync the directory. Test a failure before rename. Preserve the age of an existing layout using the modification time of an empty private `.layout-created` marker on the first replacement. Listings and index backfill use the original layout timestamp if there is no marker.
 
-No bulk migration runs. Dormant snapshots keep their old modes until saved. The modes restrict other accounts. Other processes under the same UID retain access. The changes do not cover the session index, plugin data or recordings.
+**Limits.** Publication is atomic per file. A crash between updates can leave files from different saves or a private `.pending-*` file. No bulk migration runs. Dormant snapshots keep their old modes until saved. The index opener checks the main file and leaves the lifecycle of active WAL and SHM files to SQLite. Existing sidecars from an older process may retain their original modes until SQLite recreates them. Configured cache parents must be trusted. The modes restrict other accounts. Other processes under the same UID retain access. Plugin data and recordings are outside this scope.
 
 ## R3
 

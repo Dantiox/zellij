@@ -4,12 +4,17 @@ set -euo pipefail
 exec </dev/null
 
 index_tests=(
+    session_serialization::tests::can_serialize_tab_with_a_single_tiled_pane
     session_index::tests::fresh_index_is_private_during_the_first_wal_transaction
     session_index::tests::index_accepts_parent_aliases_and_rejects_linked_files
     session_index::tests::backfill_reads_existing_saved_sessions_once
     session_index::tests::an_index_from_before_ids_gains_the_id_column_and_keeps_its_rows
 )
 snapshot_tests=(
+    background_jobs::tests::an_exited_session_is_aged_by_its_last_change_where_creation_time_is_unavailable
+    background_jobs::tests::an_exited_session_is_aged_by_its_creation_time_where_available
+    background_jobs::tests::a_session_folder_without_a_layout_is_not_resurrectable_where_creation_time_is_unavailable
+    background_jobs::private_state::tests::failed_write_leaves_previous_snapshot_intact
     background_jobs::private_state::tests::private_snapshot_preserves_layout_identity
     background_jobs::private_state::tests::snapshot_rejects_links_and_invalid_names
 )

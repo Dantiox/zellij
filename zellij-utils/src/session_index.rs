@@ -13,6 +13,25 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const SESSION_INDEX_FILE_NAME: &str = "session_index.sqlite";
 pub const SESSION_LAYOUT_FILE_NAME: &str = "session-layout.kdl";
+
+#[cfg(target_os = "linux")]
+pub const LAYOUT_AGE_MARKER: &str = ".layout-created";
+
+/// The Linux writer replaces layouts atomically. Preserve the original
+/// creation time across replacements without changing the last-used time.
+pub fn layout_creation_time(
+    _layout: &Path,
+    metadata: &std::fs::Metadata,
+) -> std::io::Result<SystemTime> {
+    #[cfg(target_os = "linux")]
+    if let Ok(marker) = _layout.with_file_name(LAYOUT_AGE_MARKER).symlink_metadata() {
+        if marker.is_file() && marker.len() == 0 {
+            return marker.modified();
+        }
+    }
+    metadata.created()
+}
+
 const BUSY_TIMEOUT: Duration = Duration::from_millis(2000);
 const RECENTLY_CREATED_GRACE_SECS: u64 = 60;
 
@@ -513,8 +532,7 @@ impl SessionIndex {
                 .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let created = metadata
-                .created()
+            let created = layout_creation_time(&layout_file, &metadata)
                 .ok()
                 .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
                 .map(|d| d.as_secs())
