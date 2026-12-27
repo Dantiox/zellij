@@ -70,6 +70,8 @@ cargo build --locked --release --no-default-features --features plugins_from_tar
 target/release/zellij --version
 ```
 
+The [reader experiment](zellij-utils/examples/reader_lab/) tests protobuf decoding in a separate process with synthetic render messages. The desktop still uses the filtered reader thread.
+
 The optional status widget and host services are outside this source tree. No personal configuration is required to build the terminal.
 
 ## Maintenance

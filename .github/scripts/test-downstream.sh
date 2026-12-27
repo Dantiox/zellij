@@ -83,3 +83,9 @@ run_checked zellij-terminal normal \
 (umask 0077; run_checked zellij-server normal "${snapshot_tests[@]}")
 (umask 0022; run_checked zellij-utils normal "${index_tests[@]}" "${ipc_tests[@]}")
 (umask 0077; run_checked zellij-utils normal "${index_tests[@]}")
+
+# Exercise the isolated prototype without enabling it in the desktop binary.
+if [[ $(uname -sm) == 'Linux x86_64' ]]; then
+    timeout 900 cargo build --locked --profile test --no-default-features -p zellij-utils --example reader_lab
+    timeout 30 "${CARGO_TARGET_DIR:-target}/debug/examples/reader_lab" check
+fi

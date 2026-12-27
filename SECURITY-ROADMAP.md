@@ -17,7 +17,7 @@ The [workflow](.github/workflows/terminal.yml) tests the filter in isolation, bu
 | [R3](#r3) | Release provenance and dependency review | SI-7, SI-2 | Verification workflow added |
 | [R4](#r4) | Bounded IPC and authorization review | SI-10, SC-5, AC-3 | Partial |
 | [R5](#r5) | SELinux pilot for the optional indicator | AC-6, CM-7 | Research |
-| [R6](#r6) | Separate IPC parser process | SC-39, SC-3 | Research |
+| [R6](#r6) | Separate IPC parser process | SC-39, SC-3 | Synthetic prototype |
 
 ## R1
 
@@ -159,9 +159,36 @@ The existing idle manager reads the configuration on its next start. The user se
 
 **Evaluate isolating the parser address space.** SSDF PW.1 and PW.2. Compare a prototype with the existing reader on identical hardware and workloads.
 
-- [ ] Specify the helper's inherited descriptors, privileges and output protocol. Validate results in the parent. Check that helper failure leaves unrelated windows and shell processes usable.
+- [x] Specify the synthetic helper’s descriptors, privileges and reply format. Validate its output in the parent. Check that an independent helper continues after the first exits abnormally.
+- [ ] Design the production broker and test window and shell continuity with disposable sessions.
 - [ ] Record baseline and candidate p50/p95/p99 frame times, input latency, CPU time, peak memory and idle wakeups at 60 and 120 Hz. Measure actual presentation separately from the compositor's advertised refresh rate.
-- [ ] Set acceptable regression limits from repeated baseline runs before comparing results. Keep the prototype off the default path until the isolation gain and performance trade-off are documented.
+- [x] Set preliminary limits from repeated synthetic runs and keep the prototype off the default path.
+- [ ] Establish end-to-end limits from repeated desktop measurements before changing the default reader.
+
+### Render envelope experiment
+
+The [reader example](zellij-utils/examples/reader_lab/) uses the existing framing, protobuf conversion and Linux x86-64 seccomp code. It accepts synthetic render messages through a one-way pipe. A child process receives no session, Wayland or recording descriptor. It returns length-prefixed frame bytes. The parent checks the length before allocation, compares every byte with a known fixture and decodes the structured frame. CI checks the helper configuration, reply bounds and independent progress after terminating one of two helpers. The production terminal continues using the restricted thread.
+
+In the desktop client, the sender and receiver share a duplex session connection. Passing a duplicate to the child would also give it a path to send commands. A future design must keep peer checks, session ownership, clipboard policy, host replies, recording, window routing and frame acknowledgments in the parent. The parent must validate replies without a fixture, handle timeouts and terminate only the affected connection on failure. Resuming parsing midstream after a failed helper could lose prefetched bytes.
+
+### Synthetic measurements
+
+Three initial thread runs at each rate established the baseline. Before the first process run we selected exploratory limits of 0.5 ms added p99 latency, 25% added CPU time, 16 MiB added summed resident memory and zero samples over one nominal period. These are local engineering targets. The first implementation allocated a new reply buffer per frame and exceeded the CPU target. The parent now reuses a bounded buffer.
+
+Each run uses one outstanding message, 20 warm-up frames and 360 timed frames. One frame in ten covers 180×56 cells and the others cover one row. The timing includes pipe transfer, envelope processing, return to the parent, comparison and structured decode. There is no compositor, input device or graphics renderer in this test.
+
+The table reports medians of four runs per configuration on one Linux laptop on battery, with hardened_malloc and both modes interleaved. CPU includes parent and child user and system time over the full run including startup and warm-up. Peak RSS sums simultaneous samples from procfs every 50 ms, so shared pages may count twice and short peaks may be missed.
+
+| Messages/s requested | Reader | p50 ms | p95 ms | p99 ms | CPU ms | Peak RSS MiB |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 60 | Thread | 0.165 | 1.640 | 1.988 | 136 | 15.1 |
+| 60 | Process | 0.229 | 2.185 | 2.447 | 202 | 28.3 |
+| 120 | Thread | 0.182 | 1.839 | 2.142 | 151 | 14.8 |
+| 120 | Process | 0.202 | 2.118 | 2.403 | 191 | 28.8 |
+
+All 5,760 timed messages finished within one nominal period. An idle helper accumulated no scheduled CPU time or context switches over a separate 30-second sample. Hardware wakeups, energy and actual presentation remain unmeasured.
+
+**Decision.** Keep this experiment out of the desktop path. The earlier series with buffer reuse cost 23% more CPU at 60 and 19% more at 120. A repeat with startup descriptor checks in place cost 48% and 27% more respectively, exceeding the provisional 25% threshold. Thread results varied substantially between runs. Measure transfer cost and repeat under controlled power conditions before extending the protocol.
 
 ## Promotion checklist
 
