@@ -65,6 +65,7 @@ The build job controls the artifact bytes and the digest it submits. Review work
 - [ ] In disposable fixtures test boundary sizes, incomplete messages and slow consumers. Require bounded memory, a responsive second session and predictable cleanup. Check lengths before allocation wherever the protocol permits.
 - [x] Document socket ownership and current routing. Require matching Linux peer credentials, keep watcher routing read-only during registration and test ordinary CLI attribution.
 - [x] Limit the minute widget to clock operations and bounded power updates. Test existing grants and ordinary plugin behavior separately.
+- [x] Compare SELinux contexts on Linux session and desktop sockets, including the asynchronous shutdown client. Test matching sockets and synthetic domain and category mismatches.
 - [ ] Evaluate narrower per-operation rights for same-user clients while preserving CLI automation, session discovery, pane mirrors and the optional widget.
 
 ### Measurements and limits
@@ -85,14 +86,16 @@ The socket directory comes from `ZELLIJ_SOCKET_DIR`, the runtime directory or a 
 
 Linux clients check the connected endpoint before sending data, including the asynchronous shutdown path. Session and desktop control listeners check the accepted endpoint before dispatch. The existing interprocess library reads [SO_PEERCRED](https://man7.org/linux/man-pages/man7/unix.7.html). Missing credentials, lookup errors and a different effective UID cause refusal. The check runs once per connection. It does not identify a particular executable or authenticate each subsequent user of a passed file descriptor.
 
+When `/sys/fs/selinux/enforce` is visible, the process caches its own context from `/proc/thread-self/attr/current` on first use. Both endpoints compare the full byte string with [SO_PEERSEC](https://man7.org/linux/man-pages/man2/SO_PEERSEC.2const.html) on the connected socket. Only an optional trailing NUL is ignored. A failed lookup, an empty label or a label over the 4096-byte buffer closes the connection. This application check also applies in permissive mode. A missing SELinux control file leaves the UID check in place. A peer may have a socket label assigned by policy.
+
 | Connection | Behavior after the peer check |
 | --- | --- |
 | Status, attention and preview | The initial query can be answered before normal client registration. Pane mirrors have a separate handler. |
 | Interactive client or CLI | The normal router handles actions. The CLI flag determines attribution, including fallback to the active client. It grants no proof of identity. |
 | Watcher | The router remembers the first watch request while the main loop processes registration. It still checks web sharing for web watchers. Only watcher viewport size, rendering negotiation, frame acknowledgments and local exit keys are handled thereafter. |
-| Desktop app control | Accepted command and push streams use the same UID rule. The session watcher policy applies only to the session router. |
+| Desktop app control | Accepted command and push streams use the same peer checks. The session watcher policy applies only to the session router. |
 
-Commands inside a pane retain their existing filesystem, network and privilege settings. A direct Zellij connection as another user, including root or a container with a different mapped UID, can fail even with a shared socket path. Same-user programs with socket access can still open a new interactive or CLI connection. This rule does not contain a compromised process running as the session owner.
+Commands inside a pane retain their existing filesystem, network and privilege settings. A direct Zellij connection as another user, including root or a container with a different mapped UID, can fail even with a shared socket path. A client running under a different SELinux domain or category range can also lose direct access. This matters for explicit socket sharing with sandboxes. Same-user programs with the same label and socket access can still open a new interactive or CLI connection. This rule does not contain a compromised process running as the session owner.
 
 ## R5
 

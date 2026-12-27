@@ -21,6 +21,7 @@ snapshot_tests=(
 ipc_tests=(
     ipc::peer::tests::both_local_endpoints_match_the_current_user
     ipc::peer::tests::unknown_and_different_users_are_denied
+    ipc::peer::tests::selinux_context_includes_the_entire_range
     ipc::framing::tests::exact_boundary_and_interrupted_reads_release_the_budget
     ipc::framing::tests::large_reads_leave_room_for_small_messages
     ipc::tests::size_tests::utf8_paste_and_inline_graphics_roundtrip
