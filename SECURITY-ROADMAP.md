@@ -103,11 +103,20 @@ Commands inside a pane retain their existing filesystem, network and privilege s
 The optional WASM view and the host collector have different roles.
 
 - **WASM view.** The server checks the suffix `zellij/plugins/zjstatus-minute.wasm`. It allows only `SetSelectable(false)`, a timer-only subscription and timeouts from 20 ms to 61 seconds. Only timer events pass the event gate. CLI pipe updates require the name `zjstatus`, no arguments and the prefix `zjstatus::pipe::power::` followed by 1–32 bytes. The view validates the display characters. The filter neither authenticates the sender nor limits the number of timers.
-- **Host collector.** The current external helper reads battery and adapter state from power_supply, temperature from hwmon and a runtime estimate via UPower on the system bus. It listens for udev power events and replaces the widget's status cache on disk. A power change also triggers session listing and CLI pipe delivery to existing plugins. Those CLI connections have ordinary session authority.
+- **Host collector.** The current external helper reads battery and adapter state from power_supply, temperature from hwmon and a runtime estimate via UPower on the system bus. It listens for udev power events and replaces the widget's status cache on disk. The original helper lists sessions and sends CLI pipe messages on power changes. Those CLI connections have ordinary session authority. The isolated collector variant only writes the cache and has no CLI dependency.
+
+### Linux cache notifications
+
+1. Atomically replace `status` with the latest reading. On startup, a manual refresh or a power state change, also rename an empty temporary file to `refresh` within the same directory.
+2. One non-recursive directory watcher per active cache path in each server process listens for a rename to `refresh`. Regular status updates and marker reads do not wake the widget. Multiple views share the watcher and track changes independently. The final view releases the watcher.
+3. A signal completes the existing timer early. The widget reads its WASI cache and calculates the next minute boundary again. No additional event subscription or timer chain is needed. If watching fails, the cache directory is replaced, or an event is lost, the minute timer remains the fallback. Older servers using a cache-only collector receive periodic updates only.
+
+An isolated Linux trial used a private PID namespace and a masked home and user runtime directory. Only the helper binary and its writable cache were bound back into view. The service retained netlink for udev and Unix sockets for the system bus. This is a local service configuration outside the fork. The server change alone does not restrict another process running as the same user.
 
 - [x] Identify the required sensor reads, power events, cache writes and session notifications.
-- [ ] Evaluate a cache change notification that needs no session socket access from the collector. Keep minute ticks as a fallback and check event latency, idle wakeups and behavior after resume.
-- [ ] In a disposable service sandbox verify that SSH keys, unrelated home files and session sockets are inaccessible to the collector.
+- [x] Deliver cache change notifications without session socket access and keep minute ticks as a fallback. Verify a power update and a subsequent minute tick in a recorded headless session.
+- [ ] Measure idle wakeups, repeated event latency and recovery after suspend.
+- [x] In a disposable service sandbox check that the SSH directory, unrelated home markers and session socket directory are hidden while sensor reads and cache updates work.
 - [ ] Test startup, suspend, resume, updates and removal. Review denials individually. Keep the login mapping unchanged. Drop the proposal if it requires recurring manual policy edits or adds no measurable restriction.
 
 ## R6

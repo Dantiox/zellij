@@ -312,6 +312,10 @@ impl<'a> PluginLoader<'a> {
         )?;
         let plugin_path = self.plugin_config.path.clone();
         let plugin_env = PluginEnv {
+            power_wakeup: super::widget::wakeup::Wakeup::new(
+                &self.plugin_config.location,
+                &self.plugin_own_cache_dir,
+            ),
             plugin_id: self.plugin_id,
             client_id: self.client_id,
             plugin: self.plugin_config.clone(), // TODO: change field name in PluginEnv to plugin_config
@@ -421,6 +425,10 @@ impl<'a> PluginLoader<'a> {
         )?;
         let plugin_config = self.plugin_config.clone();
         let plugin_env = PluginEnv {
+            power_wakeup: super::widget::wakeup::Wakeup::new(
+                &self.plugin_config.location,
+                &self.plugin_own_cache_dir,
+            ),
             plugin_id: self.plugin_id,
             client_id: self.client_id,
             plugin: plugin_config,

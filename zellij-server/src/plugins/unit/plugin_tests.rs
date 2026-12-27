@@ -13833,6 +13833,7 @@ fn plugin_env_without_read_pane_contents() -> super::plugin_map::PluginEnv {
     let permissions: std::collections::HashSet<PermissionType> =
         [PermissionType::ReadApplicationState].into_iter().collect();
     super::plugin_map::PluginEnv {
+        power_wakeup: None,
         plugin_id: 1,
         client_id: 1,
         plugin: zellij_utils::input::plugins::PluginConfig {

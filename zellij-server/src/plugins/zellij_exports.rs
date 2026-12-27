@@ -3358,10 +3358,16 @@ fn set_timeout(env: &PluginEnv, secs: f64) {
         None => Some(env.client_id),
     };
     let plugin_name = env.name();
+    let wakeup = env.power_wakeup.as_ref().map(|power| power.wait());
     // Use tokio runtime for async I/O (timer operation)
     get_tokio_runtime().spawn(async move {
         let start_time = Instant::now();
-        tokio::time::sleep(Duration::from_secs_f64(secs)).await;
+        let duration = Duration::from_secs_f64(secs);
+        if let Some(wakeup) = wakeup {
+            let _ = tokio::time::timeout(duration, wakeup).await;
+        } else {
+            tokio::time::sleep(duration).await;
+        }
         // FIXME: The way that elapsed time is being calculated here is not exact; it doesn't take into account the
         // time it takes an event to actually reach the plugin after it's sent to the `wasm` thread.
         let elapsed_time = Instant::now().duration_since(start_time).as_secs_f64();

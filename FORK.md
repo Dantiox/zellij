@@ -19,11 +19,11 @@ The reader shares memory and file descriptors with other threads. The filter lea
 
 The widget rule matches a path suffix. Moving or renaming the widget can bypass the match. This rule grants no trust to a file at that location. Even cached permissions cannot expand the widget's command set. The cache remains writable. A general-purpose zjstatus plugin with the same path will lose functions such as running commands. Use this path only for the minute clock and power indicator.
 
-The external sensor service runs separately and retains CLI access to sessions. The widget policy does not constrain that process or authenticate the source of a displayed power reading. See [the indicator boundary](SECURITY-ROADMAP.md#indicator-boundary).
+On Linux the external sensor service can wake the widget through the cache alone. After atomically replacing `status`, rename an empty file to `refresh` in the same folder to request an immediate update. A routine sample needs only the status write. A collector using this protocol needs no session socket. The widget policy does not sandbox the external service or authenticate sensor values. See [the indicator boundary](SECURITY-ROADMAP.md#indicator-boundary).
 
 ## Roadmap
 
-See the [NIST security roadmap](SECURITY-ROADMAP.md) for priorities, control mappings, acceptance tests and release criteria. The desktop reader, widget WASI access and Kitty placement tests run before packaging. Snapshot and index tests also run under two umasks. The release workflow records the inputs and signs pushes to the personal branch. CI also checks IPC limits, slow queues and large messages. The next review covers delivering power updates without granting the sensor service session control. Track progress in the roadmap alongside the implementing commits.
+See the [NIST security roadmap](SECURITY-ROADMAP.md) for priorities, control mappings, acceptance tests and release criteria. The desktop reader, widget WASI access and Kitty placement tests run before packaging. Snapshot and index tests also run under two umasks. The release workflow records the inputs and signs pushes to the personal branch. CI also checks IPC limits, slow queues and large messages. The next review covers suspend, resume and idle wakeups with the cache notification path. Track progress in the roadmap alongside the implementing commits.
 
 When updating the upstream base, compare each downstream change with upstream behavior. Retire redundant patches only after their regression tests pass. Keep the last working build available for rollback.
 

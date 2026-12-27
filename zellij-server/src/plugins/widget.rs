@@ -1,5 +1,6 @@
 //! Additional restrictions for the optional minute clock and power indicator.
 //! This path selects restrictions only. It never grants trust or permissions.
+pub(super) mod wakeup;
 use std::path::Path;
 use zellij_utils::{
     data::{EventType, PipeMessage, PipeSource, PluginCommand},

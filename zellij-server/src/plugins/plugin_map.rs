@@ -338,6 +338,7 @@ impl PluginMap {
 pub type Subscriptions = HashSet<EventType>;
 
 pub struct PluginEnv {
+    pub(super) power_wakeup: Option<super::widget::wakeup::Wakeup>,
     pub plugin_id: PluginId,
     pub plugin: PluginConfig,
     pub permissions: Arc<Mutex<Option<HashSet<PermissionType>>>>,
