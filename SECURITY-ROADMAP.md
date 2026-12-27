@@ -126,7 +126,9 @@ An isolated Linux trial used a private PID namespace and a masked home and user 
 - [x] Identify the required sensor reads, power events, cache writes and session notifications.
 - [x] Deliver cache change notifications without session socket access and keep minute ticks as a fallback. Verify a power update and a subsequent minute tick in a recorded headless session.
 - [x] Estimate latency from repeated cache notifications to recorded frames.
-- [ ] Measure idle wakeups and recovery after suspend.
+- [x] Measure the cache watcher’s idle thread activity and test a paused reader with pending notifications.
+- [ ] Measure hardware wakeups and time to the first fresh frame after real suspend with the resume hook active.
+- [x] In a disposable service sandbox check that the SSH directory, unrelated home markers and session socket directory are hidden while sensor reads and cache updates work.
 - [ ] Test startup, suspend, resume, updates and removal. Review denials individually. Keep the login mapping unchanged. Drop the proposal if it requires recurring manual policy edits or adds no measurable restriction.
 
 ### Cache notification measurements
@@ -134,7 +136,24 @@ An isolated Linux trial used a private PID namespace and a masked home and user 
 Two Linux headless runs of `a7d3c26` at 180×56 each applied 12 distinct synthetic readings 200 ms apart. Each update replaced the status file, sampled the monotonic clock and renamed the refresh marker. The first recorded frame containing each reading gave a median delay of 5.4 ms in the first run and 5.2 ms in the second. All 24 readings appeared within approximately 6 ms. The second run overlapped a separate two-tab save and restore.
 
 Recording start was estimated by polling for file creation with a sampling interval around 0.2 ms. The measurement excludes hardware detection, collector processing and display presentation. Five threads matched the notification thread name. Their voluntary context switch counts over 65 idle seconds ranged from 1 to 65. Those counts cannot identify hardware wakeups or establish a battery life change.
-- [x] In a disposable service sandbox check that the SSH directory, unrelated home markers and session socket directory are hidden while sensor reads and cache updates work.
+
+### Idle and resume checks
+
+A follow-up run located the server watching the disposable cache by its inotify descriptor and directory inode. A burst of 12 writes identified one notification thread among five. Only that thread responded consistently to three more batches each of status writes, marker renames and paired writes. Over 125 seconds without injected changes it accumulated two voluntary context switches and 129 µs of CPU time. The measurement covers the watcher thread alone.
+
+On battery, the external collector's systemd control group used 71.3 ms of CPU time in 128 seconds, about 0.056% of one logical CPU. This short sample includes its child processes. Neither CPU time nor whole-machine discharge isolates the widget’s energy cost.
+
+In a separate headless run the test stopped just its own server, published three distinct readings, and resumed it. The next recorded status showed the latest reading about 7 ms after continuation. An older sample was ignored, a further notification worked and a final write without a notification appeared on the next minute tick. The [CI fixture](zellij-server/src/plugins/widget/wakeup.rs) also checks that a delayed view consumes one pending change after another view has received three. A process pause leaves system clocks running and does not reproduce system sleep.
+
+For a Sway installation that already runs [swayidle](https://man.archlinux.org/man/swayidle.1.en) with logind support and a user service whose reload action refreshes both cache files, this optional line in `~/.config/swayidle/config` requests a sample on resume.
+
+```text
+after-resume '/usr/bin/systemctl --user --no-block reload zellij-power.service'
+```
+
+A local parser check registered the new hook alongside the lock and unlock handlers. Running the reload command separately replaced both files within 100 ms in one trial and kept the collector PID unchanged. The collector also survived one real suspend before the hook was installed. The full path from logind to the first recorded frame still needs a real suspend test.
+
+The existing idle manager reads the configuration on its next start. The user service must already be running. This adds no recurring timer and requires no session socket access. The collector and desktop configuration remain external to the fork.
 
 ## R6
 

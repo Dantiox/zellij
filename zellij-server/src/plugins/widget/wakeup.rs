@@ -117,6 +117,14 @@ mod tests {
         tokio::time::timeout(deadline, first.wait()).await?;
         tokio::time::timeout(deadline, second.wait()).await?;
         assert!(tokio::time::timeout(quiet, second.wait()).await.is_err());
+        // Only the second view consumes events while the first is paused.
+        // Its acknowledgements ensure the watcher saw each separate rename.
+        for _ in 0..3 {
+            write("refresh")?;
+            tokio::time::timeout(deadline, second.wait()).await?;
+        }
+        tokio::time::timeout(deadline, first.wait()).await?;
+        assert!(tokio::time::timeout(quiet, first.wait()).await.is_err());
         drop(first);
         write("refresh")?;
         tokio::time::timeout(deadline, second.wait()).await?;
