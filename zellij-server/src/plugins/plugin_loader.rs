@@ -477,8 +477,7 @@ impl<'a> PluginLoader<'a> {
     ) -> Result<WasiCtx> {
         let _err_context = || format!("Failed to create wasi_ctx");
         // The local power bar needs no host directory, shared temp or server environment.
-        let cache_only =
-            std::path::Path::new(plugin_url).ends_with("zellij/plugins/zjstatus-minute.wasm");
+        let cache_only = super::widget::matches_path(std::path::Path::new(plugin_url));
         let dirs = if cache_only {
             vec![("/cache".to_owned(), cache_dir.clone())]
         } else {

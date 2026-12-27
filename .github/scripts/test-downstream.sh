@@ -38,6 +38,9 @@ tests=(
     os_input_output::os_input_output_tests::stalled_client_has_an_independent_payload_budget
     os_input_output::os_input_output_tests::client_buffer_reports_disconnect_when_receiver_is_gone
     os_input_output::os_input_output_tests::client_buffer_refuses_messages_when_limit_is_reached
+    plugins::plugin_tests::widget_grants_cannot_expand_the_clock_api
+    plugins::plugin_tests::widget_only_receives_bounded_cli_power_updates
+    plugins::plugin_tests::session_pane_commands_need_their_permission
     plugins::plugin_loader::widget_tests::widget_preopens_only_cache_and_inherits_no_environment
     panes::kitty_graphics::grid_state::grid_state_tests::virtual_placements::deleting_one_virtual_placement_keeps_the_other_image_reference
     panes::kitty_graphics::parser::parser_tests::unknown_unicode_placement_modes_are_not_treated_as_placeholders

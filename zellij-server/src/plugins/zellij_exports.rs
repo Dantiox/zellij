@@ -6710,6 +6710,11 @@ pub(crate) fn check_command_permission(
     plugin_env: &PluginEnv,
     command: &PluginCommand,
 ) -> (PermissionStatus, Option<PermissionType>) {
+    if super::widget::restricted(&plugin_env.plugin.location)
+        && !super::widget::allows_command(command)
+    {
+        return (PermissionStatus::Denied, required_permission(command));
+    }
     if plugin_env.plugin.is_builtin() {
         // built-in plugins can do all the things because they're part of the application and
         // there's no use to deny them anything

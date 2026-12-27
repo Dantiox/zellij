@@ -14033,6 +14033,98 @@ const EVERY_PERMISSION: [PermissionType; 6] = [
 ];
 
 #[test]
+fn widget_grants_cannot_expand_the_clock_api() {
+    use super::{wasm_bridge::check_event_permission, zellij_exports::check_command_permission};
+    use zellij_utils::data::{EventType, PluginCommand};
+
+    let mut env = plugin_env_with_permissions(&[]);
+    env.plugin.path = PathBuf::from("/example/zellij/plugins/zjstatus-minute.wasm");
+    env.plugin.location = RunPluginLocation::File(env.plugin.path.clone());
+    for command in [
+        PluginCommand::SetSelectable(false),
+        PluginCommand::Subscribe([EventType::Timer].into()),
+        PluginCommand::SetTimeout(0.1),
+        PluginCommand::SetTimeout(0.021),
+        PluginCommand::SetTimeout(60.020),
+    ] {
+        assert_eq!(
+            check_command_permission(&env, &command).0,
+            PermissionStatus::Granted
+        );
+    }
+    assert_eq!(
+        check_event_permission(&env, &Event::Timer(0.1)).0,
+        PermissionStatus::Granted
+    );
+
+    env.grant_permissions(EVERY_PERMISSION);
+    for command in [
+        PluginCommand::SetSelectable(true),
+        PluginCommand::Subscribe([EventType::Timer, EventType::PaneUpdate].into()),
+        PluginCommand::SetTimeout(0.0),
+        PluginCommand::SetTimeout(f64::NAN),
+        PluginCommand::SetTimeout(62.0),
+        PluginCommand::RequestPluginPermissions(vec![PermissionType::RunCommands]),
+        PluginCommand::RunCommand(vec![], BTreeMap::new(), PathBuf::new(), BTreeMap::new()),
+        PluginCommand::NewPane,
+    ]
+    .into_iter()
+    .chain(
+        session_pane_commands()
+            .into_iter()
+            .map(|(command, _)| command),
+    ) {
+        assert_eq!(
+            check_command_permission(&env, &command).0,
+            PermissionStatus::Denied,
+            "{command:?}"
+        );
+    }
+    assert_eq!(
+        check_event_permission(&env, &Event::InputReceived).0,
+        PermissionStatus::Denied
+    );
+    env.plugin.location =
+        RunPluginLocation::File(PathBuf::from("/example/zellij/plugins/other.wasm"));
+    assert_eq!(
+        check_event_permission(&env, &Event::InputReceived).0,
+        PermissionStatus::Granted
+    );
+}
+
+#[test]
+fn widget_only_receives_bounded_cli_power_updates() {
+    use super::widget::allows_pipe;
+    use zellij_utils::data::{PipeMessage, PipeSource};
+    let widget = RunPluginLocation::File(PathBuf::from(
+        "/example/zellij/plugins/zjstatus-minute.wasm",
+    ));
+    let other = RunPluginLocation::File(PathBuf::from("/example/zellij/plugins/other.wasm"));
+    let mut message = PipeMessage::new(
+        PipeSource::Cli("sender".into()),
+        "zjstatus",
+        &Some("zjstatus::pipe::power::72°C ↓65% ~3:36".into()),
+        &None,
+        false,
+    );
+    assert!(allows_pipe(&widget, &message));
+    message.name = "other".into();
+    assert!(!allows_pipe(&widget, &message));
+    assert!(allows_pipe(&other, &message));
+    message.name = "zjstatus".into();
+    message.args.insert("extra".into(), "data".into());
+    assert!(!allows_pipe(&widget, &message));
+    message.args.clear();
+    message.payload = Some("unrelated".into());
+    assert!(!allows_pipe(&widget, &message));
+    message.payload = Some(format!("zjstatus::pipe::power::{}", "0".repeat(33)));
+    assert!(!allows_pipe(&widget, &message));
+    message.payload = Some("zjstatus::pipe::power::72°C ↓65%".into());
+    message.source = PipeSource::Plugin(42);
+    assert!(!allows_pipe(&widget, &message));
+}
+
+#[test]
 pub fn session_pane_commands_need_their_permission() {
     for (command, required) in session_pane_commands() {
         let granted = plugin_env_with_permissions(&[required.clone()]);

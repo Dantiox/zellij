@@ -284,6 +284,9 @@ pub fn call_pipe(
     pipe_message: &PipeMessage,
     context: EventContext,
 ) -> Result<RenderResponse> {
+    if !super::widget::allows_pipe(&running_plugin.store.data().plugin.location, pipe_message) {
+        return Ok(RenderResponse::Nothing);
+    }
     let protobuf_context: ProtobufEventContext = context.into();
     let protobuf_pipe_message: ProtobufPipeMessage = pipe_message
         .clone()

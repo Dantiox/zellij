@@ -341,6 +341,21 @@ fn release_pipe_of_crashed_plugin(
     }
 }
 
+// A skipped message must still release its pending CLI pipe.
+fn finish_without_render(
+    plugin_id: PluginId,
+    client_id: ClientId,
+    running_plugin: &mut RunningPlugin,
+    source: &PipeSource,
+    senders: &ThreadSenders,
+) {
+    let changes = pipes_to_block_or_unblock(running_plugin, Some(source));
+    let asset = PluginRenderAsset::new(plugin_id, client_id, vec![]).with_pipes(changes);
+    let _ = senders
+        .send_to_plugin(PluginInstruction::UnblockCliPipes(vec![asset]))
+        .context("failed to unblock input pipe");
+}
+
 fn apply_pipe_message_to_plugin_inner(
     plugin_id: PluginId,
     client_id: ClientId,
@@ -349,6 +364,16 @@ fn apply_pipe_message_to_plugin_inner(
     plugin_render_assets: &mut Vec<PluginRenderAsset>,
     senders: &ThreadSenders,
 ) -> Result<()> {
+    if !super::widget::allows_pipe(&running_plugin.store.data().plugin.location, pipe_message) {
+        finish_without_render(
+            plugin_id,
+            client_id,
+            running_plugin,
+            &pipe_message.source,
+            senders,
+        );
+        return Ok(());
+    }
     let instance = running_plugin.instance.clone();
 
     let err_context = || format!("Failed to apply event to plugin {plugin_id}");
@@ -401,33 +426,24 @@ fn apply_pipe_message_to_plugin_inner(
                 .rendered_at(rows, columns);
                 plugin_render_assets.push(plugin_render_asset);
             } else {
-                let pipes_to_block_or_unblock =
-                    pipes_to_block_or_unblock(running_plugin, Some(&pipe_message.source));
-                let plugin_render_asset = PluginRenderAsset::new(plugin_id, client_id, vec![])
-                    .with_pipes(pipes_to_block_or_unblock);
-                let _ = senders
-                    .send_to_plugin(PluginInstruction::UnblockCliPipes(vec![
-                        plugin_render_asset,
-                    ]))
-                    .context("failed to unblock input pipe");
+                finish_without_render(
+                    plugin_id,
+                    client_id,
+                    running_plugin,
+                    &pipe_message.source,
+                    senders,
+                );
             }
         },
-        Err(_e) => {
-            // no-op, this is probably an old plugin that does not have this interface
-            // we don't log this error because if we do the logs will be super crowded
-            let pipes_to_block_or_unblock =
-                pipes_to_block_or_unblock(running_plugin, Some(&pipe_message.source));
-            let plugin_render_asset = PluginRenderAsset::new(
+        Err(_) => {
+            // Older plugins may not export a pipe handler.
+            finish_without_render(
                 plugin_id,
                 client_id,
-                vec![], // nothing to render
-            )
-            .with_pipes(pipes_to_block_or_unblock);
-            let _ = senders
-                .send_to_plugin(PluginInstruction::UnblockCliPipes(vec![
-                    plugin_render_asset,
-                ]))
-                .context("failed to unblock input pipe");
+                running_plugin,
+                &pipe_message.source,
+                senders,
+            );
         },
     }
     Ok(())

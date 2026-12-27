@@ -3706,6 +3706,9 @@ pub fn check_event_permission(
     plugin_env: &PluginEnv,
     event: &Event,
 ) -> (PermissionStatus, Option<PermissionType>) {
+    if super::widget::restricted(&plugin_env.plugin.location) && !matches!(event, Event::Timer(_)) {
+        return (PermissionStatus::Denied, None);
+    }
     if plugin_env.plugin.is_builtin() {
         // built-in plugins can do all the things because they're part of the application and
         // there's no use to deny them anything

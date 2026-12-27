@@ -9,7 +9,7 @@ This downstream fork targets Linux x86-64. Its goal is to improve frame pacing a
 - **Linux peer identity.** Both ends of session and desktop control connections require the same effective UID. Watch mode is read-only from the first watch request. Processes running as the same user can still open separate control connections. See [IPC permissions](SECURITY-ROADMAP.md#linux-peer-identity-and-routing).
 - **Local IPC limits.** The shared protobuf reader and writer accept up to 256 MiB per body. Larger sends fail and refused reads close the connection, including when using older peers. Bulk data queued for one client also has a 256 MiB limit. See [measurements and scope](SECURITY-ROADMAP.md#r4).
 - **Desktop IPC.** Each graphical connection reader installs a seccomp allowlist after opening any requested recording file. A filter installation error closes that connection. The reader can use existing descriptors. The filter denies opening files by path, creating sockets and starting processes. This requires `libseccomp.so.2` on Linux x86-64.
-- **Status widget.** The WASI loader grants only the plugin cache as a preopened directory and omits the server environment for the optional `zjstatus-minute.wasm` widget at its expected location. Other plugins retain their existing defaults.
+- **Status widget.** The WASI loader grants only the plugin cache as a preopened directory and omits the server environment for the optional `zjstatus-minute.wasm` widget at its expected location. The host also limits its API calls to making the pane non-selectable, subscribing to timer events and scheduling a timer. Only bounded CLI power updates reach its pipe handler. Other plugin locations retain their existing defaults.
 - **Saved sessions on Linux.** Per-session snapshot directories and files are private to the owner. Existing snapshots are restricted on save. Each changed file is replaced atomically. New session indexes start private before SQLite creates the write-ahead log. See [R2](SECURITY-ROADMAP.md#r2) for cache path requirements and limits.
 - **Build.** The desktop build uses the locked dependencies, including bundled SQLite through `rusqlite` 0.41 with caching enabled. The selected Cargo features are `plugins_from_target,terminal` with default features disabled. This excludes the web server.
 
@@ -17,11 +17,13 @@ This downstream fork targets Linux x86-64. Its goal is to improve frame pacing a
 
 The reader shares memory and file descriptors with other threads. The filter leaves the main UI, CLI, headless client, server and shells outside its scope. It does not authenticate peers or isolate sessions from processes running under the same user account.
 
-The widget rule matches a path suffix. Moving or renaming the widget can bypass the match. The rule neither verifies the plugin's identity nor changes permissions granted through Zellij's plugin API.
+The widget rule matches a path suffix. Moving or renaming the widget can bypass the match. This rule grants no trust to a file at that location. Even cached permissions cannot expand the widget's command set. The cache remains writable. A general-purpose zjstatus plugin with the same path will lose functions such as running commands. Use this path only for the minute clock and power indicator.
+
+The external sensor service runs separately and retains CLI access to sessions. The widget policy does not constrain that process or authenticate the source of a displayed power reading. See [the indicator boundary](SECURITY-ROADMAP.md#indicator-boundary).
 
 ## Roadmap
 
-See the [NIST security roadmap](SECURITY-ROADMAP.md) for priorities, control mappings, acceptance tests and release criteria. The desktop reader, widget WASI access and Kitty placement tests run before packaging. Snapshot and index tests also run under two umasks. The release workflow records the inputs and signs pushes to the personal branch. CI also checks IPC limits, slow queues and large messages. The next review covers limiting authority within a single UID. Track progress in the roadmap alongside the implementing commits.
+See the [NIST security roadmap](SECURITY-ROADMAP.md) for priorities, control mappings, acceptance tests and release criteria. The desktop reader, widget WASI access and Kitty placement tests run before packaging. Snapshot and index tests also run under two umasks. The release workflow records the inputs and signs pushes to the personal branch. CI also checks IPC limits, slow queues and large messages. The next review covers delivering power updates without granting the sensor service session control. Track progress in the roadmap alongside the implementing commits.
 
 When updating the upstream base, compare each downstream change with upstream behavior. Retire redundant patches only after their regression tests pass. Keep the last working build available for rollback.
 

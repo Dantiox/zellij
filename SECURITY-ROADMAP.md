@@ -6,7 +6,7 @@ This plan uses [NIST SP 800-53 Rev. 5, release 5.2.0](https://csrc.nist.gov/pubs
 
 ## Baseline and limits
 
-At [83aa522](https://github.com/Dantiox/zellij/commit/83aa522a9e7d57877fe618ada5339b55e1d02bff), Linux x86-64 graphical IPC readers have a thread-local seccomp filter. Threads still share memory and descriptors. The widget restriction depends on a path suffix and covers WASI resources only. The desktop build excludes the web server. See [current behavior](FORK.md#security-boundaries).
+At [83aa522](https://github.com/Dantiox/zellij/commit/83aa522a9e7d57877fe618ada5339b55e1d02bff), Linux x86-64 graphical IPC readers have a thread-local seccomp filter. Threads still share memory and descriptors. The widget restriction depends on a path suffix and covers WASI resources, plugin commands, events and incoming pipes. The desktop build excludes the web server. See [current behavior](FORK.md#security-boundaries).
 
 The [workflow](.github/workflows/terminal.yml) tests the filter in isolation, builds with a locked dependency graph, checks the version and libseccomp linkage, and packages a checksum. A successful build alone leaves desktop behavior, peer authorization and publisher identity unverified.
 
@@ -64,6 +64,7 @@ The build job controls the artifact bytes and the digest it submits. Review work
 - [x] Check interrupted reads, the small-message reserve, queue isolation and budget recovery in unit tests.
 - [ ] In disposable fixtures test boundary sizes, incomplete messages and slow consumers. Require bounded memory, a responsive second session and predictable cleanup. Check lengths before allocation wherever the protocol permits.
 - [x] Document socket ownership and current routing. Require matching Linux peer credentials, keep watcher routing read-only during registration and test ordinary CLI attribution.
+- [x] Limit the minute widget to clock operations and bounded power updates. Test existing grants and ordinary plugin behavior separately.
 - [ ] Evaluate narrower per-operation rights for same-user clients while preserving CLI automation, session discovery, pane mirrors and the optional widget.
 
 ### Measurements and limits
@@ -97,7 +98,16 @@ Commands inside a pane retain their existing filesystem, network and privilege s
 
 **Assess the cost and benefit of a dedicated SELinux domain.** The optional indicator lives outside this repository. Run the pilot in a disposable enforcing VM with a synthetic cache. Compare against existing systemd restrictions first.
 
-- [ ] List required sensor reads, power events, cache writes and session notifications. Verify that SSH keys and unrelated home files are inaccessible to the indicator. Check whether its IPC access still allows arbitrary session control.
+### Indicator boundary
+
+The optional WASM view and the host collector have different roles.
+
+- **WASM view.** The server checks the suffix `zellij/plugins/zjstatus-minute.wasm`. It allows only `SetSelectable(false)`, a timer-only subscription and timeouts from 20 ms to 61 seconds. Only timer events pass the event gate. CLI pipe updates require the name `zjstatus`, no arguments and the prefix `zjstatus::pipe::power::` followed by 1–32 bytes. The view validates the display characters. The filter neither authenticates the sender nor limits the number of timers.
+- **Host collector.** The current external helper reads battery and adapter state from power_supply, temperature from hwmon and a runtime estimate via UPower on the system bus. It listens for udev power events and replaces the widget's status cache on disk. A power change also triggers session listing and CLI pipe delivery to existing plugins. Those CLI connections have ordinary session authority.
+
+- [x] Identify the required sensor reads, power events, cache writes and session notifications.
+- [ ] Evaluate a cache change notification that needs no session socket access from the collector. Keep minute ticks as a fallback and check event latency, idle wakeups and behavior after resume.
+- [ ] In a disposable service sandbox verify that SSH keys, unrelated home files and session sockets are inaccessible to the collector.
 - [ ] Test startup, suspend, resume, updates and removal. Review denials individually. Keep the login mapping unchanged. Drop the proposal if it requires recurring manual policy edits or adds no measurable restriction.
 
 ## R6

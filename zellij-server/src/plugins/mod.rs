@@ -9,6 +9,7 @@ mod settings_entries;
 mod shared;
 mod wasm_bridge;
 mod watch_filesystem;
+mod widget;
 mod zellij_exports;
 use log::info;
 
