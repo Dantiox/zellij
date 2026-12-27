@@ -124,6 +124,82 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_bulk_read_keeps_an_independent_reader_responsive() {
+        struct PartialBody<'a> {
+            counter: &'a AtomicUsize,
+            calls: usize,
+        }
+
+        impl Read for PartialBody<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.calls += 1;
+                match self.calls {
+                    1 => {
+                        assert_eq!(self.counter.load(Ordering::Relaxed), INITIAL);
+                        assert_eq!(buf.len(), INITIAL);
+                        buf.fill(0);
+                        Ok(buf.len())
+                    },
+                    2 => Err(io::ErrorKind::Interrupted.into()),
+                    _ => {
+                        // Pause at the retry without timing or scheduling dependencies.
+                        let held = INITIAL + 1;
+                        assert_eq!(self.counter.load(Ordering::Relaxed), held);
+                        let message = ProtoClientToServerMsg::from(ClientToServerMsg::ClientExited);
+                        let body = message.encode_to_vec();
+                        let result = read_body::<ProtoClientToServerMsg>(
+                            &mut body.as_slice(),
+                            body.len(),
+                            MAX_FRAME,
+                            self.counter,
+                        );
+                        assert_eq!(result, Ok(message));
+                        assert_eq!(self.counter.load(Ordering::Relaxed), held);
+                        Ok(0) // EOF with one byte still missing.
+                    },
+                }
+            }
+        }
+
+        let counter = AtomicUsize::new(0);
+        let mut reader = PartialBody {
+            counter: &counter,
+            calls: 0,
+        };
+        assert_eq!(
+            read_body::<ProtoClientToServerMsg>(&mut reader, INITIAL + 1, MAX_FRAME, &counter),
+            Err(IpcReceiveError::Disconnected)
+        );
+        assert_eq!(reader.calls, 3);
+        assert_eq!(counter.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn bulk_growth_stops_before_the_reserve_and_releases_the_lease() {
+        let size = INITIAL + 1;
+        let used = PROCESS_LIMIT - SMALL_RESERVE - INITIAL;
+        let counter = AtomicUsize::new(used);
+        let bytes = vec![0; size];
+        let mut input = bytes.as_slice();
+        assert_eq!(
+            read_body::<ProtoClientToServerMsg>(&mut input, size, MAX_FRAME, &counter),
+            Err(IpcReceiveError::Disconnected)
+        );
+        assert_eq!(input.len(), 1);
+        assert_eq!(counter.load(Ordering::Relaxed), used);
+
+        // Exactly enough space now. The invalid protobuf reaches the decoder.
+        counter.store(used - 1, Ordering::Relaxed);
+        let mut input = bytes.as_slice();
+        assert_eq!(
+            read_body::<ProtoClientToServerMsg>(&mut input, size, MAX_FRAME, &counter),
+            Err(IpcReceiveError::Undecodable)
+        );
+        assert!(input.is_empty());
+        assert_eq!(counter.load(Ordering::Relaxed), used - 1);
+    }
+
+    #[test]
     fn large_reads_leave_room_for_small_messages() {
         let counter = AtomicUsize::new(PROCESS_LIMIT - SMALL_RESERVE);
         let mut input = &[42u8][..];

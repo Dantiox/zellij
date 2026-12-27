@@ -24,6 +24,8 @@ ipc_tests=(
     ipc::peer::tests::selinux_context_includes_the_entire_range
     ipc::framing::tests::exact_boundary_and_interrupted_reads_release_the_budget
     ipc::framing::tests::large_reads_leave_room_for_small_messages
+    ipc::framing::tests::interrupted_bulk_read_keeps_an_independent_reader_responsive
+    ipc::framing::tests::bulk_growth_stops_before_the_reserve_and_releases_the_lease
     ipc::tests::size_tests::utf8_paste_and_inline_graphics_roundtrip
     ipc::tests::roundtrip_tests::server_client_contract
     ipc::tests::socket_tests::multiple_messages_in_sequence
@@ -37,6 +39,7 @@ tests=(
     screen::screen_tests::attaching_web_watcher_follows_the_host_tab
     screen::screen_tests::a_watcher_resize_resets_delivery_and_repaints_at_the_new_size
     os_input_output::os_input_output_tests::stalled_client_has_an_independent_payload_budget
+    os_input_output::os_input_output_tests::stalled_client_drains_in_order_after_sender_shutdown
     os_input_output::os_input_output_tests::client_buffer_reports_disconnect_when_receiver_is_gone
     os_input_output::os_input_output_tests::client_buffer_refuses_messages_when_limit_is_reached
     plugins::widget::wakeup::tests::power_marker_wakes_each_view_once

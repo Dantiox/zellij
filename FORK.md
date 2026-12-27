@@ -23,7 +23,7 @@ On Linux the external sensor service can wake the widget through the cache alone
 
 ## Roadmap
 
-See the [NIST security roadmap](SECURITY-ROADMAP.md) for priorities, control mappings, acceptance tests and release criteria. The desktop reader, widget WASI access and Kitty placement tests run before packaging. Snapshot and index tests also run under two umasks. The release workflow records the inputs and signs pushes to the personal branch. CI also checks IPC limits, slow queues and large messages. The next review covers suspend, resume and idle wakeups with the cache notification path. Track progress in the roadmap alongside the implementing commits.
+See the [NIST security roadmap](SECURITY-ROADMAP.md) for priorities, control mappings, acceptance tests and release criteria. The desktop reader, widget WASI access and Kitty placement tests run before packaging. Snapshot and index tests also run under two umasks. The release workflow records the inputs and signs pushes to the personal branch. CI also checks interrupted IPC reads, byte accounting, slow queues and large messages. See the [cache notification measurements](SECURITY-ROADMAP.md#cache-notification-measurements) for widget latency. Idle wakeups and suspend recovery still need separate measurements. Track progress in the roadmap alongside the implementing commits.
 
 When updating the upstream base, compare each downstream change with upstream behavior. Retire redundant patches only after their regression tests pass. Keep the last working build available for rollback.
 

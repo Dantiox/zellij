@@ -412,6 +412,45 @@ fn stalled_client_has_an_independent_payload_budget() {
 }
 
 #[test]
+fn stalled_client_drains_in_order_after_sender_shutdown() {
+    let (mut buffer, stalled) = client_buffer(2);
+    // A short render can retain a much larger allocation. Leave room for
+    // exactly this allocation and a control message with no payload charge.
+    let mut content = String::with_capacity(128);
+    content.push('x');
+    let limit = content.capacity();
+    buffer.byte_limit = limit;
+    let slow = ClientSender {
+        client_id: 1,
+        client_buffer_sender: buffer,
+    };
+    let render = |text: &str| ServerToClientMsg::Render {
+        content: text.to_owned(),
+    };
+    let control = || ServerToClientMsg::Exit {
+        exit_reason: ExitReason::Normal,
+    };
+    slow.send_or_buffer(ServerToClientMsg::Render { content })
+        .unwrap();
+    let (fast, active) = client_buffer(1);
+    for _ in 0..8 {
+        assert!(slow.send_or_buffer(render("y")).is_err());
+        assert_eq!(stalled.bytes.load(Ordering::Relaxed), limit);
+        assert_eq!(stalled.queued.load(Ordering::Relaxed), 1);
+        fast.try_send(render("ok")).unwrap();
+        assert_eq!(active.recv(), Some(render("ok")));
+    }
+    slow.send_or_buffer(control()).unwrap();
+    assert!(slow.send_or_buffer(control()).is_err());
+    drop(slow);
+    assert_eq!(stalled.recv(), Some(render("x")));
+    assert_eq!(stalled.bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(stalled.recv(), Some(control()));
+    assert_eq!(stalled.queued.load(Ordering::Relaxed), 0);
+    assert_eq!(stalled.recv(), None);
+}
+
+#[test]
 fn client_buffer_reports_disconnect_when_receiver_is_gone() {
     let (buffer, receiver) = client_buffer(CLIENT_BUFFER_LIMIT);
     drop(receiver);

@@ -62,7 +62,8 @@ The build job controls the artifact bytes and the digest it submits. Review work
 
 - [x] Measure text, inline graphics, recordings and restores. Limit the encoded body before allocation and share a receive budget across connections in each process.
 - [x] Check interrupted reads, the small-message reserve, queue isolation and budget recovery in unit tests.
-- [ ] In disposable fixtures test boundary sizes, incomplete messages and slow consumers. Require bounded memory, a responsive second session and predictable cleanup. Check lengths before allocation wherever the protocol permits.
+- [x] Use isolated reader and queue fixtures to check the receive reserve, incomplete reads, independent progress and accounting after shutdown.
+- [ ] Exercise the combined behavior in two disposable sessions with a slow consumer. Measure peak resident memory, responsiveness and cleanup separately from the byte counters.
 - [x] Document socket ownership and current routing. Require matching Linux peer credentials, keep watcher routing read-only during registration and test ordinary CLI attribution.
 - [x] Limit the minute widget to clock operations and bounded power updates. Test existing grants and ordinary plugin behavior separately.
 - [x] Compare SELinux contexts on Linux session and desktop sockets, including the asynchronous shutdown client. Test matching sockets and synthetic domain and category mismatches.
@@ -79,6 +80,12 @@ A local sample of 150 render frames from 14 recordings at 120×40 had an estimat
 | Server queue per client | 5,000 messages or 256 MiB of tracked bulk capacity, whichever fills first. Render data, text, mirror payloads and preview contents count toward this threshold. The existing slow-client disconnect policy applies. |
 
 The counter tracks requested buffer bytes and releases them on return or error. Allocator overhead, temporary reallocations, decoded objects, outgoing serialization, socket buffers and other queue metadata remain outside it. Each outbound queue has its own allowance. Total memory still depends on client count. Separate control protocols and peer authorization remain outside this change.
+
+### Regression coverage
+
+The [reader tests](zellij-utils/src/ipc/framing.rs) interrupt a read after its first 256 KiB chunk. During the retry a second reader decodes a small message against the same counter. EOF releases the first reader’s charge. Another fixture starts with a partially occupied counter and varies available capacity by one byte. It checks where reading stops and verifies that a decode error also releases the charge.
+
+The [queue test](zellij-server/src/unit/os_input_output_tests.rs) fills a two-slot queue’s byte allowance with one short string that retains spare capacity. A second queue continues delivering messages through repeated refusals. A control message fills the last slot. After the sender closes, the receiver drains in order and both counters reach zero. These tests use small allocations and deterministic interleaving. They do not measure scheduling or total process memory.
 
 ### Linux peer identity and routing
 
@@ -118,9 +125,16 @@ An isolated Linux trial used a private PID namespace and a masked home and user 
 
 - [x] Identify the required sensor reads, power events, cache writes and session notifications.
 - [x] Deliver cache change notifications without session socket access and keep minute ticks as a fallback. Verify a power update and a subsequent minute tick in a recorded headless session.
-- [ ] Measure idle wakeups, repeated event latency and recovery after suspend.
-- [x] In a disposable service sandbox check that the SSH directory, unrelated home markers and session socket directory are hidden while sensor reads and cache updates work.
+- [x] Estimate latency from repeated cache notifications to recorded frames.
+- [ ] Measure idle wakeups and recovery after suspend.
 - [ ] Test startup, suspend, resume, updates and removal. Review denials individually. Keep the login mapping unchanged. Drop the proposal if it requires recurring manual policy edits or adds no measurable restriction.
+
+### Cache notification measurements
+
+Two Linux headless runs of `a7d3c26` at 180×56 each applied 12 distinct synthetic readings 200 ms apart. Each update replaced the status file, sampled the monotonic clock and renamed the refresh marker. The first recorded frame containing each reading gave a median delay of 5.4 ms in the first run and 5.2 ms in the second. All 24 readings appeared within approximately 6 ms. The second run overlapped a separate two-tab save and restore.
+
+Recording start was estimated by polling for file creation with a sampling interval around 0.2 ms. The measurement excludes hardware detection, collector processing and display presentation. Five threads matched the notification thread name. Their voluntary context switch counts over 65 idle seconds ranged from 1 to 65. Those counts cannot identify hardware wakeups or establish a battery life change.
+- [x] In a disposable service sandbox check that the SSH directory, unrelated home markers and session socket directory are hidden while sensor reads and cache updates work.
 
 ## R6
 
