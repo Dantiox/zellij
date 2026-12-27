@@ -161,17 +161,18 @@ The existing idle manager reads the configuration on its next start. The user se
 
 - [x] Specify the synthetic helper’s descriptors, privileges and reply format. Validate its output in the parent. Check that an independent helper continues after the first exits abnormally.
 - [ ] Design the production broker and test window and shell continuity with disposable sessions.
+- [x] Measure the isolated transfer path and compositor feedback for a one-pixel test surface on a 120 Hz display.
 - [ ] Record baseline and candidate p50/p95/p99 frame times, input latency, CPU time, peak memory and idle wakeups at 60 and 120 Hz. Measure actual presentation separately from the compositor's advertised refresh rate.
 - [x] Set preliminary limits from repeated synthetic runs and keep the prototype off the default path.
 - [ ] Establish end-to-end limits from repeated desktop measurements before changing the default reader.
 
 ### Render envelope experiment
 
-The [reader example](zellij-utils/examples/reader_lab/) uses the existing framing, protobuf conversion and Linux x86-64 seccomp code. It accepts synthetic render messages through a one-way pipe. A child process receives no session, Wayland or recording descriptor. It returns length-prefixed frame bytes. The parent checks the length before allocation, compares every byte with a known fixture and decodes the structured frame. CI checks the helper configuration, reply bounds and independent progress after terminating one of two helpers. The production terminal continues using the restricted thread.
+The [reader example](zellij-utils/examples/reader_lab/) compares the existing reader with a separate process using the same protobuf conversion and Linux x86-64 seccomp code. It accepts synthetic render messages through a one-way pipe. A child process receives no session, Wayland or recording descriptor. The original process prototype returned length-prefixed frame bytes. The current version returns a checked length. The parent validates the corresponding suffix of its own message against a known fixture and decodes the structured frame. CI checks the helper configuration, reply bounds and independent progress after terminating one of two helpers. The production terminal continues using the restricted thread.
 
 In the desktop client, the sender and receiver share a duplex session connection. Passing a duplicate to the child would also give it a path to send commands. A future design must keep peer checks, session ownership, clipboard policy, host replies, recording, window routing and frame acknowledgments in the parent. The parent must validate replies without a fixture, handle timeouts and terminate only the affected connection on failure. Resuming parsing midstream after a failed helper could lose prefetched bytes.
 
-### Synthetic measurements
+### Initial synthetic measurements
 
 Three initial thread runs at each rate established the baseline. Before the first process run we selected exploratory limits of 0.5 ms added p99 latency, 25% added CPU time, 16 MiB added summed resident memory and zero samples over one nominal period. These are local engineering targets. The first implementation allocated a new reply buffer per frame and exceeded the CPU target. The parent now reuses a bounded buffer.
 
@@ -189,6 +190,38 @@ The table reports medians from the f6b7e4c prototype, before the launch-time clo
 All 5,760 timed messages finished within one nominal period. An idle helper accumulated no scheduled CPU time or context switches over a separate 30-second sample. Hardware wakeups, energy and actual presentation remain unmeasured.
 
 **Decision.** Keep this experiment out of the desktop path. The earlier series with buffer reuse cost 23% more CPU at 60 and 19% more at 120. A repeat with startup descriptor checks in place cost 48% and 27% more respectively, exceeding the provisional 25% threshold. Thread results varied substantially between runs. Measure transfer cost and repeat under controlled power conditions before extending the protocol.
+
+### Four-byte replies
+
+The revised helper uses a fixed input buffer. It checks that the decoded frame matches the end of the received message before returning the frame length alone. The parent retains its input until the reply arrives. The example supports only one request in flight. The new framing and the smaller reply changed together, so their individual contributions are unknown.
+
+A second interleaved comparison used four runs of each variant at each rate on battery. The full-reply binary came from 023ed28. The other columns use the same timing and memory conventions as above.
+
+| Messages/s | Reader | p50 ms | p95 ms | p99 ms | CPU ms | Peak RSS MiB |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 60 | Thread | 0.206 | 1.877 | 2.198 | 154 | 15.1 |
+| 60 | Process, full reply | 0.211 | 2.124 | 2.511 | 207 | 28.7 |
+| 60 | Process, length only | 0.220 | 1.616 | 1.840 | 185 | 28.8 |
+| 120 | Thread | 0.178 | 1.953 | 2.218 | 162 | 15.2 |
+| 120 | Process, full reply | 0.214 | 2.188 | 2.557 | 203 | 28.4 |
+| 120 | Process, length only | 0.196 | 1.559 | 1.778 | 176 | 28.8 |
+
+The revised process used 20.1% more CPU time than the thread at 60 and 8.5% more at 120. It passed the preliminary limits in this series. The median message still took longer than on the thread. A production decision also depends on live socket reads, rendering, input latency, backpressure and memory across multiple windows.
+
+### Wayland presentation feedback
+
+The [optional probe](zellij-utils/examples/reader_lab/README.md#optional-wayland-timing-probe) commits a translucent 1×1 surface after each validated reply. Both processes use CLOCK_MONOTONIC. The start timestamp precedes the request write. The end timestamp comes from the compositor’s wp_presentation feedback. This path includes the marker pipe and the separate Wayland client. It excludes text rendering, keyboard input and Zellij’s window event loop.
+
+The display stayed at 120 Hz for all trials. The request rate used absolute deadlines. Two series each alternated four runs per configuration with 20 warm-up and 360 measured updates per run. The table pools both series. Intervals use adjacent presented updates within the same run. Latency percentiles exclude discarded updates.
+
+| Requests/s | Reader | Presented / sent | Interval p50 / p99 ms | Start to presentation p50 / p99 ms |
+| ---: | --- | ---: | ---: | ---: |
+| 60 | Thread | 2616 / 2880 | 16.666 / 25.002 | 9.809 / 15.197 |
+| 60 | Process | 2880 / 2880 | 16.666 / 25.002 | 9.004 / 17.424 |
+| 120 | Thread | 2825 / 2880 | 8.333 / 16.666 | 11.173 / 17.263 |
+| 120 | Process | 2880 / 2880 | 8.333 / 8.337 | 14.832 / 16.451 |
+
+One 60/s thread run accounted for all 264 discards in that row. It included an 8.09 s presentation gap while the time from request to commit remained below 3.1 ms. The cause is unknown. The repeat showed no such gap. At 120/s both modes sustained a median interval of one refresh. The runs were not phase-locked to scanout, so latency differences cannot be attributed solely to the reader. These measurements do not establish an improvement to the live terminal. The experiment remains opt-in.
 
 ## Promotion checklist
 

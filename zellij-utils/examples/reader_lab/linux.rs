@@ -1,5 +1,6 @@
 use anyhow::{anyhow, bail, ensure, Context, Result};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use prost::Message;
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{sync_channel, Receiver};
@@ -17,21 +18,40 @@ mod ipc_filter;
 const MAX_REPLY: usize = 256 * 1024;
 const SAMPLES: usize = 360;
 
-// Same protobuf reader, conversion and seccomp policy on both paths. This
-// experiment accepts only synthetic render envelopes, never a session socket.
+fn render(wire: Envelope) -> Result<Vec<u8>> {
+    let msg = ServerToClientMsg::try_from(wire).map_err(|_| anyhow!("bad envelope"))?;
+    let ServerToClientMsg::RenderFrame { frame } = msg else {
+        bail!("expected a render frame");
+    };
+    ensure!(
+        !frame.is_empty() && frame.len() <= MAX_REPLY,
+        "invalid frame size"
+    );
+    Ok(frame)
+}
+
+// The thread keeps the production reader as a baseline.
 fn parse(mut input: impl BufRead, mut deliver: impl FnMut(Vec<u8>) -> Result<()>) -> Result<()> {
     ipc_filter::install()?;
     while !input.fill_buf()?.is_empty() {
         let wire: Envelope =
             framing::read_protobuf_message(&mut input).map_err(|e| anyhow!("{e}"))?;
-        let msg = ServerToClientMsg::try_from(wire).map_err(|_| anyhow!("bad envelope"))?;
-        let ServerToClientMsg::RenderFrame { frame } = msg else {
-            bail!("expected a render frame");
-        };
-        ensure!(frame.len() <= MAX_REPLY, "fixture too large");
-        deliver(frame)?;
+        deliver(render(wire)?)?;
     }
     Ok(())
+}
+
+// The synthetic RenderFrame envelope has one nested bytes field. Only
+// acknowledge a suffix after checking it against the actual decoded bytes.
+fn read_suffix(mut input: impl Read, scratch: &mut [u8]) -> Result<u32> {
+    let mut prefix = [0; 4];
+    input.read_exact(&mut prefix)?;
+    let len = u32::from_le_bytes(prefix) as usize;
+    let body = scratch.get_mut(..len).context("oversize envelope")?;
+    input.read_exact(body)?;
+    let frame = render(Envelope::decode(&*body)?)?;
+    ensure!(body.ends_with(&frame), "frame is not a suffix");
+    Ok(u32::try_from(frame.len())?)
 }
 
 fn helper() -> Result<()> {
@@ -52,19 +72,22 @@ fn helper() -> Result<()> {
         );
     }
     ensure!(std::fs::read_link("/proc/self/fd/2")? == std::path::Path::new("/dev/null"));
+    ipc_filter::install()?;
+    let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
-    parse(io::stdin().lock(), |frame| {
-        output.write_all(&u32::try_from(frame.len())?.to_le_bytes())?;
-        output.write_all(&frame)?;
+    // Two tags and two lengths for the fixture fit in 16 bytes.
+    let mut scratch = vec![0; MAX_REPLY + 16];
+    while !input.fill_buf()?.is_empty() {
+        let len = read_suffix(&mut input, &mut scratch)?;
+        output.write_all(&len.to_le_bytes())?;
         output.flush()?;
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 struct Process {
     child: Child,
     output: ChildStdout,
-    buffer: Vec<u8>,
 }
 
 impl Drop for Process {
@@ -110,11 +133,7 @@ fn launch(isolate: bool) -> Result<(io::PipeWriter, Reader)> {
         }
         let mut child = command.spawn()?;
         let output = child.stdout.take().context("missing pipe")?;
-        Reader::Process(Process {
-            child,
-            output,
-            buffer: Vec::new(),
-        })
+        Reader::Process(Process { child, output })
     } else {
         let (tx, rx) = sync_channel(1);
         let join = thread::Builder::new().spawn(move || {
@@ -127,31 +146,25 @@ fn launch(isolate: bool) -> Result<(io::PipeWriter, Reader)> {
     Ok((input, reader))
 }
 
-fn reply(mut stream: impl Read, expected: usize, buffer: &mut Vec<u8>) -> Result<()> {
+fn reply(mut stream: impl Read, wire: &[u8]) -> Result<&[u8]> {
     let mut bytes = [0; 4];
     stream.read_exact(&mut bytes)?;
     let len = u32::from_le_bytes(bytes) as usize;
-    ensure!(
-        len == expected && len <= MAX_REPLY,
-        "invalid response length"
-    );
-    buffer.resize(len, 0);
-    stream.read_exact(buffer)?;
-    Ok(())
+    ensure!((1..=MAX_REPLY).contains(&len), "invalid response length");
+    let body = wire.get(4..).context("missing envelope length")?;
+    let offset = body.len().checked_sub(len).context("short envelope")?;
+    Ok(&body[offset..])
 }
 
 impl Reader {
-    fn receive(&mut self, expected: &[u8]) -> Result<()> {
+    fn receive(&mut self, wire: &[u8], expected: &[u8]) -> Result<()> {
         let owned;
         let frame = match self {
             Self::Thread(rx, _) => {
                 owned = rx.recv_timeout(Duration::from_secs(3))?;
                 owned.as_slice()
             },
-            Self::Process(p) => {
-                reply(&mut p.output, expected.len(), &mut p.buffer)?;
-                p.buffer.as_slice()
-            },
+            Self::Process(p) => reply(&mut p.output, wire)?,
         };
         // Byte equality is an oracle available only for synthetic fixtures.
         ensure!(frame == expected, "different frame");
@@ -188,18 +201,29 @@ fn fixture(rows: u16) -> Result<(Vec<u8>, Vec<u8>)> {
 }
 
 fn check() -> Result<()> {
-    let mut buffer = Vec::new();
-    let oversize = (MAX_REPLY as u32 + 1).to_le_bytes();
-    ensure!(reply(&oversize[..], MAX_REPLY + 1, &mut buffer).is_err());
-    ensure!(reply(&[1, 0, 0, 0][..], 2, &mut buffer).is_err());
-    ensure!(buffer.capacity() == 0);
-    ensure!(reply(&[2, 0, 0, 0, 0][..], 2, &mut buffer).is_err());
     let (wire, frame) = fixture(56)?;
+    let mut scratch = vec![0; MAX_REPLY + 16];
+    let len = read_suffix(&wire[..], &mut scratch)?.to_le_bytes();
+    ensure!(reply(&len[..], &wire)? == frame);
+    ensure!(reply(&len[..3], &wire).is_err());
+    ensure!(reply(&len[..], &wire[..20]).is_err());
+    ensure!(reply(&[0; 4][..], &wire).is_err());
+    let oversize = (MAX_REPLY as u32 + 1).to_le_bytes();
+    ensure!(reply(&oversize[..], &scratch).is_err());
+    ensure!(read_suffix(&wire[..wire.len() - 1], &mut scratch).is_err());
+    ensure!(read_suffix(&wire[..], &mut scratch[..20]).is_err());
+    // A valid but unsupported layout with a trailing unknown protobuf field.
+    let mut trailing = wire.clone();
+    trailing.extend_from_slice(&[0xf8, 0x07, 0x00]);
+    let size = u32::try_from(trailing.len() - 4)?;
+    trailing[..4].copy_from_slice(&size.to_le_bytes());
+    ensure!(render(Envelope::decode(&trailing[4..])?)? == frame);
+    ensure!(read_suffix(&trailing[..], &mut scratch).is_err());
     let (mut link, mut healthy) = launch(true)?;
     let (mut other, mut doomed) = launch(true)?;
     for (input, reader) in [(&mut link, &mut healthy), (&mut other, &mut doomed)] {
         input.write_all(&wire)?;
-        reader.receive(&frame)?;
+        reader.receive(&wire, &frame)?;
         let Reader::Process(p) = reader else {
             bail!("expected a helper");
         };
@@ -217,42 +241,79 @@ fn check() -> Result<()> {
     ensure!(p.output.read(&mut byte)? == 0);
     drop(other);
     link.write_all(&wire)?;
-    healthy.receive(&frame)?;
+    healthy.receive(&wire, &frame)?;
     drop(link);
     healthy.finish()?;
     println!("helper checks passed");
     Ok(())
 }
 
+// wp_presentation advertises its clock. The optional probe requires this
+// exact clock so it can compare timestamps across two separate processes.
+fn monotonic_ns() -> io::Result<u64> {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: time is a live, aligned writable timespec for the entire call.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64)
+}
+
 pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let (mode, hz) = match args.as_slice() {
+    let (mode, hz, markers) = match args.as_slice() {
         [cmd] if cmd == "helper" => return helper(),
         [cmd] if cmd == "check" => return check(),
-        [mode, hz] if matches!(mode.as_str(), "thread" | "process") => (mode, hz.parse::<u32>()?),
-        _ => bail!("usage: reader_lab check | (thread|process) (60|120)"),
+        [mode, hz] => (mode, hz, false),
+        [mode, hz, flag] if flag == "--markers" => (mode, hz, true),
+        _ => bail!("usage: reader_lab check | (thread|process) (60|120) [--markers]"),
     };
+    ensure!(
+        matches!(mode.as_str(), "thread" | "process"),
+        "unknown reader"
+    );
+    ensure!(
+        !markers || !io::stdout().is_terminal(),
+        "redirect binary markers to a pipe"
+    );
+    let hz = hz.parse::<u32>()?;
     ensure!(matches!(hz, 60 | 120));
     let small = fixture(1)?;
     let full = fixture(56)?;
     let (mut input, mut reader) = launch(mode == "process")?;
     let mut times = Vec::with_capacity(SAMPLES);
     let mut missed = 0;
+    let schedule = Instant::now();
     for i in 0..20 + SAMPLES {
         let (wire, expected) = if i % 10 == 0 { &full } else { &small };
+        let sent = if markers { monotonic_ns()? } else { 0 };
         let start = Instant::now();
         input.write_all(wire)?;
-        reader.receive(expected)?;
+        reader.receive(wire, expected)?;
         let elapsed = start.elapsed();
         let period = Duration::from_secs_f64(1.0 / f64::from(hz));
         if i >= 20 {
             times.push(elapsed.as_nanos());
             missed += usize::from(elapsed >= period);
         }
-        thread::sleep(period.saturating_sub(elapsed));
+        if markers {
+            let mut out = io::stdout().lock();
+            out.write_all(&sent.to_le_bytes())?;
+            out.flush()?;
+            let next = Duration::from_secs_f64((i + 1) as f64 / f64::from(hz));
+            thread::sleep(next.saturating_sub(schedule.elapsed()));
+        } else {
+            thread::sleep(period.saturating_sub(elapsed));
+        }
     }
     drop(input);
     reader.finish()?;
+    if markers {
+        return Ok(());
+    }
     times.sort_unstable();
     let us = |p: usize| times[(SAMPLES * p).div_ceil(100) - 1] as f64 / 1000.0;
     println!(

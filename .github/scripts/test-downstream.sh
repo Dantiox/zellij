@@ -88,5 +88,9 @@ run_checked zellij-terminal normal \
 if [[ $(uname -sm) == 'Linux x86_64' ]]; then
     timeout 900 cargo build --locked --profile test --no-default-features -p zellij-utils --example reader_lab
     # Simulate extra descriptors inherited from a test runner.
-    timeout 30 "${CARGO_TARGET_DIR:-target}/debug/examples/reader_lab" check 3</dev/null 17</dev/null
+    lab="${CARGO_TARGET_DIR:-target}/debug/examples/reader_lab"
+    timeout 30 "$lab" check 3</dev/null 17</dev/null
+    # Exercise the marker stream without requiring a Wayland display.
+    bytes=$(timeout 30 "$lab" process 120 --markers | wc -c)
+    (( bytes == 380 * 8 ))
 fi
