@@ -281,6 +281,10 @@ fn retry_until<T>(
         match attempt() {
             Ok(value) => return Ok(value),
             Err(e) => {
+                #[cfg(target_os = "linux")]
+                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    return Err(e);
+                }
                 if Instant::now() >= deadline {
                     return Err(e);
                 }
@@ -423,6 +427,25 @@ mod tests {
     use zellij_utils::consts::session_layout_cache_file_name;
     use zellij_utils::data::{LayoutInfo, LayoutMetadata};
     use zellij_utils::input::options::Options;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn permission_denial_ends_connection_retries() {
+        let mut attempts = 0;
+        let result = retry_until(Instant::now() + Duration::from_secs(5), || {
+            attempts += 1;
+            if attempts == 1 {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(
+            result.unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(attempts, 1);
+    }
 
     pub fn test_geometry() -> Geometry {
         Geometry {

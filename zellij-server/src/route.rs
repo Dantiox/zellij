@@ -2984,6 +2984,9 @@ pub(crate) fn route_thread_main(
     let mut first_instruction =
         first_instruction.map(|instruction| (instruction, ErrorContext::default()));
     let mut cleanup_requested = false;
+    // SessionState is updated asynchronously. Once this connection requests
+    // watch mode it must stay read-only, including during registration.
+    let mut watcher_only = false;
     'route_loop: loop {
         let received = match first_instruction.take() {
             Some(instruction) => Ok(instruction),
@@ -3005,9 +3008,7 @@ pub(crate) fn route_thread_main(
                         .ok()
                         .and_then(|r| r.as_ref().map(|r| r.senders.clone()));
 
-                    // Check if this is a watcher client and ignore input messages
-                    let is_watcher = session_state.read().unwrap().is_watcher(&client_id);
-                    if is_watcher {
+                    if watcher_only || session_state.read().unwrap().is_watcher(&client_id) {
                         match &instruction {
                             ClientToServerMsg::Key { key, .. } => {
                                 if (key.bare_key == BareKey::Char('q')
@@ -3335,33 +3336,21 @@ pub(crate) fn route_thread_main(
                             }
                         },
                         ClientToServerMsg::TerminalResize { new_size } => {
-                            // Check if this is a watcher or regular client
-                            if is_watcher {
-                                // For watchers: send size to Screen for tracking, don't affect screen size
-                                send_to_screen_or_retry_queue!(
-                                    senders.clone(),
-                                    ScreenInstruction::WatcherTerminalResize(client_id, new_size),
-                                    instruction,
-                                    retry_queue
-                                )
-                                .with_context(err_context)?;
-                            } else {
-                                session_state
-                                    .write()
-                                    .to_anyhow()
-                                    .with_context(err_context)?
-                                    .set_client_size(client_id, new_size);
-                                // Per-tab sizing: Screen's RecomputeTabSize
-                                // handler is a no-op for clients without an
-                                // active tab yet (i.e. resizes arriving
-                                // before AddClient is processed), so no
-                                // session-level gating is needed.
-                                let _ = senders.as_ref().map(|s| {
-                                    s.send_to_screen(ScreenInstruction::RecomputeTabSize(
-                                        client_id, new_size,
-                                    ))
-                                });
-                            }
+                            session_state
+                                .write()
+                                .to_anyhow()
+                                .with_context(err_context)?
+                                .set_client_size(client_id, new_size);
+                            // Per-tab sizing: Screen's RecomputeTabSize
+                            // handler is a no-op for clients without an
+                            // active tab yet (i.e. resizes arriving
+                            // before AddClient is processed), so no
+                            // session-level gating is needed.
+                            let _ = senders.as_ref().map(|s| {
+                                s.send_to_screen(ScreenInstruction::RecomputeTabSize(
+                                    client_id, new_size,
+                                ))
+                            });
                         },
                         ClientToServerMsg::TerminalPixelDimensions { pixel_dimensions } => {
                             send_to_screen_or_retry_queue!(
@@ -3560,6 +3549,7 @@ pub(crate) fn route_thread_main(
                             terminal_size,
                             is_web_client,
                         } => {
+                            watcher_only = true;
                             let allow_web_connections = session_data
                                 .read()
                                 .ok()
@@ -4434,6 +4424,47 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use zellij_utils::input::command::RunCommand;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn watcher_registration_is_once_per_connection() {
+        use interprocess::local_socket::traits::Listener as _;
+        use zellij_utils::{channels, consts, ipc::IpcSenderWithContext, pane_size::Size};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("watch.sock");
+        let listener = consts::ipc_bind(&path).unwrap();
+        let mut client =
+            IpcSenderWithContext::<ClientToServerMsg>::new(consts::ipc_connect(&path).unwrap());
+        let receiver = IpcReceiverWithContext::new(listener.accept().unwrap());
+        let attach = ClientToServerMsg::AttachWatcherClient {
+            terminal_size: Size { rows: 24, cols: 80 },
+            is_web_client: false,
+        };
+        client.send_client_msg(attach.clone()).unwrap();
+        drop(client);
+
+        // Keep the main session loop paused until routing has finished.
+        let (tx, rx) = channels::unbounded();
+        route_thread_main(
+            Arc::new(RwLock::new(None)),
+            Arc::new(RwLock::new(SessionState::new())),
+            Box::new(crate::os_input_output::get_server_os_input().unwrap()),
+            SenderWithContext::new(tx),
+            receiver,
+            1,
+            Some(attach),
+        )
+        .unwrap();
+        let events: Vec<_> = rx.try_iter().map(|(event, _)| event).collect();
+        assert!(matches!(
+            events.as_slice(),
+            [
+                ServerInstruction::AttachWatcherClient(1, _, false),
+                ServerInstruction::RemoveClient(1)
+            ]
+        ));
+    }
 
     fn configured_shell() -> Option<TerminalAction> {
         Some(TerminalAction::RunCommand(RunCommand {

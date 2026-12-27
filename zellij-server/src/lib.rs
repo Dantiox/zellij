@@ -3995,6 +3995,10 @@ pub fn start_server_impl(
 
                 let route = |stream: interprocess::local_socket::Stream,
                              #[cfg(windows)] reply_stream: interprocess::local_socket::Stream| {
+                    #[cfg(target_os = "linux")]
+                    if zellij_utils::ipc::require_local_user(&stream).is_err() {
+                        return;
+                    }
                     let os_input = os_input.clone();
                     let session_data = session_data.clone();
                     let session_state = session_state.clone();

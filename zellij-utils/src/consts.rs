@@ -158,7 +158,10 @@ pub fn is_ipc_socket(file_type: &std::fs::FileType) -> bool {
 pub fn ipc_connect(path: &std::path::Path) -> std::io::Result<interprocess::local_socket::Stream> {
     use interprocess::local_socket::{prelude::*, GenericFilePath, Stream as LocalSocketStream};
     let fs_name = path.to_fs_name::<GenericFilePath>()?;
-    LocalSocketStream::connect(fs_name)
+    let stream = LocalSocketStream::connect(fs_name)?;
+    #[cfg(target_os = "linux")]
+    crate::ipc::require_local_user(&stream)?;
+    Ok(stream)
 }
 
 #[cfg(windows)]

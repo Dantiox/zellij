@@ -63,7 +63,8 @@ The build job controls the artifact bytes and the digest it submits. Review work
 - [x] Measure text, inline graphics, recordings and restores. Limit the encoded body before allocation and share a receive budget across connections in each process.
 - [x] Check interrupted reads, the small-message reserve, queue isolation and budget recovery in unit tests.
 - [ ] In disposable fixtures test boundary sizes, incomplete messages and slow consumers. Require bounded memory, a responsive second session and predictable cleanup. Check lengths before allocation wherever the protocol permits.
-- [ ] Document socket ownership, peer checks and permitted operations by connection state. Test normal CLI automation and reject operations outside that contract. A matching UID alone cannot distinguish trusted automation from another process under that UID.
+- [x] Document socket ownership and current routing. Require matching Linux peer credentials, keep watcher routing read-only during registration and test ordinary CLI attribution.
+- [ ] Evaluate narrower per-operation rights for same-user clients while preserving CLI automation, session discovery, pane mirrors and the optional widget.
 
 ### Measurements and limits
 
@@ -76,6 +77,21 @@ A local sample of 150 render frames from 14 recordings at 120×40 had an estimat
 | Server queue per client | 5,000 messages or 256 MiB of tracked bulk capacity, whichever fills first. Render data, text, mirror payloads and preview contents count toward this threshold. The existing slow-client disconnect policy applies. |
 
 The counter tracks requested buffer bytes and releases them on return or error. Allocator overhead, temporary reallocations, decoded objects, outgoing serialization, socket buffers and other queue metadata remain outside it. Each outbound queue has its own allowance. Total memory still depends on client count. Separate control protocols and peer authorization remain outside this change.
+
+### Linux peer identity and routing
+
+The socket directory comes from `ZELLIJ_SOCKET_DIR`, the runtime directory or a per-UID temporary directory, followed by the protocol version directory. Launchers request mode 0700 on the version directory. A server uses a lock to coordinate binding and requests mode 01700 on its session socket on a best-effort basis. Session IDs identify sockets independently of display names.
+
+Linux clients check the connected endpoint before sending data, including the asynchronous shutdown path. Session and desktop control listeners check the accepted endpoint before dispatch. The existing interprocess library reads [SO_PEERCRED](https://man7.org/linux/man-pages/man7/unix.7.html). Missing credentials, lookup errors and a different effective UID cause refusal. The check runs once per connection. It does not identify a particular executable or authenticate each subsequent user of a passed file descriptor.
+
+| Connection | Behavior after the peer check |
+| --- | --- |
+| Status, attention and preview | The initial query can be answered before normal client registration. Pane mirrors have a separate handler. |
+| Interactive client or CLI | The normal router handles actions. The CLI flag determines attribution, including fallback to the active client. It grants no proof of identity. |
+| Watcher | The router remembers the first watch request while the main loop processes registration. It still checks web sharing for web watchers. Only watcher viewport size, rendering negotiation, frame acknowledgments and local exit keys are handled thereafter. |
+| Desktop app control | Accepted command and push streams use the same UID rule. The session watcher policy applies only to the session router. |
+
+Commands inside a pane retain their existing filesystem, network and privilege settings. A direct Zellij connection as another user, including root or a container with a different mapped UID, can fail even with a shared socket path. Same-user programs with socket access can still open a new interactive or CLI connection. This rule does not contain a compromised process running as the session owner.
 
 ## R5
 

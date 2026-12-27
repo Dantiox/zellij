@@ -26,6 +26,10 @@ mod attention_conversion;
 mod enum_conversions;
 mod framing;
 use framing::{read_protobuf_message, write_protobuf_message};
+#[cfg(target_os = "linux")]
+mod peer;
+#[cfg(target_os = "linux")]
+pub use peer::require_local_user;
 mod protobuf_conversion;
 
 #[cfg(test)]
@@ -626,6 +630,8 @@ pub async fn async_send_kill_and_await(path: &std::path::Path) -> io::Result<()>
     let mut stream: interprocess::local_socket::tokio::Stream =
         interprocess::local_socket::tokio::Stream::connect(fs_name).await?;
 
+    #[cfg(target_os = "linux")]
+    require_local_user(&stream)?;
     let proto_msg: ProtoClientToServerMsg = crate::ipc::ClientToServerMsg::KillSession.into();
     let encoded = proto_msg.encode_to_vec();
     let len_bytes = (encoded.len() as u32).to_le_bytes();

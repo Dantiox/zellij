@@ -89,6 +89,10 @@ pub(crate) fn connect_ipc(
         match zellij_utils::consts::ipc_connect(path) {
             Ok(socket) => break socket,
             Err(e) => {
+                #[cfg(target_os = "linux")]
+                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    return Err(e);
+                }
                 if let Some(limit) = give_up_after {
                     if e.kind() == io::ErrorKind::NotFound || started.elapsed() >= limit {
                         return Err(e);

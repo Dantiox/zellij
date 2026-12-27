@@ -42,6 +42,10 @@ pub fn pushes(
 ) -> impl Iterator<Item = (Stream, Option<Stream>)> {
     std::iter::from_fn(move || loop {
         if let Ok(stream) = listener.accept() {
+            #[cfg(target_os = "linux")]
+            if zellij_utils::ipc::require_local_user(&stream).is_err() {
+                continue;
+            }
             return Some((stream, None));
         }
     })

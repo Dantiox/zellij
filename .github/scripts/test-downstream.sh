@@ -19,6 +19,8 @@ snapshot_tests=(
     background_jobs::private_state::tests::snapshot_rejects_links_and_invalid_names
 )
 ipc_tests=(
+    ipc::peer::tests::both_local_endpoints_match_the_current_user
+    ipc::peer::tests::unknown_and_different_users_are_denied
     ipc::framing::tests::exact_boundary_and_interrupted_reads_release_the_budget
     ipc::framing::tests::large_reads_leave_room_for_small_messages
     ipc::tests::size_tests::utf8_paste_and_inline_graphics_roundtrip
@@ -27,6 +29,12 @@ ipc_tests=(
     ipc::tests::socket_tests::receiver_recovers_from_an_undecodable_message
 )
 tests=(
+    route::tests::watcher_registration_is_once_per_connection
+    route::tests::cli_actions_falling_back_to_the_cli_client_id_are_ephemeral
+    route::tests::cli_actions_attributed_to_an_attached_client_are_not_ephemeral
+    route::tests::non_cli_actions_on_their_own_connection_are_not_ephemeral
+    screen::screen_tests::attaching_web_watcher_follows_the_host_tab
+    screen::screen_tests::a_watcher_resize_resets_delivery_and_repaints_at_the_new_size
     os_input_output::os_input_output_tests::stalled_client_has_an_independent_payload_budget
     os_input_output::os_input_output_tests::client_buffer_reports_disconnect_when_receiver_is_gone
     os_input_output::os_input_output_tests::client_buffer_refuses_messages_when_limit_is_reached
@@ -58,6 +66,10 @@ run_checked() {
 }
 
 run_checked zellij-terminal ignored window::reader_tests::desktop_readers_enforce_policy_before_receiving
+run_checked zellij-terminal normal \
+    session::connection::tests::permission_denial_ends_connection_retries \
+    session::connection::tests::a_watcher_attaches_read_only_and_declares_structured_rendering \
+    session::connection::tests::a_watcher_leaves_with_a_key_because_the_detach_action_is_ignored_for_watchers
 # Separate processes keep the mask out of parallel tests and the build shell.
 (umask 0022; run_checked zellij-server normal "${tests[@]}" "${snapshot_tests[@]}")
 (umask 0077; run_checked zellij-server normal "${snapshot_tests[@]}")
