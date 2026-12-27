@@ -87,5 +87,6 @@ run_checked zellij-terminal normal \
 # Exercise the isolated prototype without enabling it in the desktop binary.
 if [[ $(uname -sm) == 'Linux x86_64' ]]; then
     timeout 900 cargo build --locked --profile test --no-default-features -p zellij-utils --example reader_lab
-    timeout 30 "${CARGO_TARGET_DIR:-target}/debug/examples/reader_lab" check
+    # Simulate extra descriptors inherited from a test runner.
+    timeout 30 "${CARGO_TARGET_DIR:-target}/debug/examples/reader_lab" check 3</dev/null 17</dev/null
 fi

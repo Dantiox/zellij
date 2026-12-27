@@ -177,7 +177,7 @@ Three initial thread runs at each rate established the baseline. Before the firs
 
 Each run uses one outstanding message, 20 warm-up frames and 360 timed frames. One frame in ten covers 180×56 cells and the others cover one row. The timing includes pipe transfer, envelope processing, return to the parent, comparison and structured decode. There is no compositor, input device or graphics renderer in this test.
 
-The table reports medians of four runs per configuration on one Linux laptop on battery, with hardened_malloc and both modes interleaved. CPU includes parent and child user and system time over the full run including startup and warm-up. Peak RSS sums simultaneous samples from procfs every 50 ms, so shared pages may count twice and short peaks may be missed.
+The table reports medians from the f6b7e4c prototype, before the launch-time close-on-exec change, with four runs per configuration on one Linux laptop on battery, with hardened_malloc and both modes interleaved. CPU includes parent and child user and system time over the full run including startup and warm-up. Peak RSS sums simultaneous samples from procfs every 50 ms, so shared pages may count twice and short peaks may be missed.
 
 | Messages/s requested | Reader | p50 ms | p95 ms | p99 ms | CPU ms | Peak RSS MiB |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |

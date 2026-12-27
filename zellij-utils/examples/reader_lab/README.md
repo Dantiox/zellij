@@ -1,6 +1,6 @@
 # Linux x86-64 reader experiment
 
-This Cargo example exercises the local protobuf reader without opening a session, connecting to a display or reading a recording. The terminal does not link or launch the example. It requires procfs and the desktop build's libseccomp dependency. Run from the repository root as an unprivileged user.
+This Cargo example exercises the local protobuf reader without opening a session, connecting to a display or reading a recording. The terminal does not link or launch the example. It requires Linux close_range with CLOSE_RANGE_CLOEXEC, procfs and the desktop build's libseccomp dependency. Run from the repository root as an unprivileged user.
 
 ```bash
 set -euo pipefail
@@ -19,7 +19,7 @@ done
 
 ## Boundary
 
-Both modes receive the same length-prefixed protobuf fixtures over a one-way pipe. Both install the desktop reader filter before reading, convert the envelope to a server message and accept only a structured render frame. The thread returns an owned byte vector over a bounded channel. The process runs a fresh copy of the example with an empty environment, working directory /, two anonymous pipes and stderr on /dev/null. Unexpected extra descriptors cause setup to fail. The process receives no session socket, clipboard, recording handle or Wayland connection. It retains the user's UID and SELinux context.
+Both modes receive the same length-prefixed protobuf fixtures over a one-way pipe. Both install the desktop reader filter before reading, convert the envelope to a server message and accept only a structured render frame. The thread returns an owned byte vector over a bounded channel. The process runs a fresh copy of the example with an empty environment, working directory /, two anonymous pipes and stderr on /dev/null. Before exec, the child marks all descriptors above 2 close-on-exec. Any extra descriptor left at startup causes setup to fail. The process receives no session socket, clipboard, recording handle or Wayland connection. It retains the user's UID and SELinux context.
 
 The only reply is a little-endian 32-bit length followed by frame bytes. The parent permits one request in flight. Before resizing its reusable buffer it checks the exact expected length and a 256 KiB ceiling. It checks every byte against the known fixture, decodes the structured frame and verifies its dimensions. The ceiling applies to replies in this experiment. Incoming protobufs use the fork's existing receive limits.
 

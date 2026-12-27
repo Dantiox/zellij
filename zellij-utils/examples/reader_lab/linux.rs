@@ -1,5 +1,6 @@
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::thread::{self, JoinHandle};
@@ -82,14 +83,32 @@ enum Reader {
 fn launch(isolate: bool) -> Result<(io::PipeWriter, Reader)> {
     let (source, input) = io::pipe()?;
     let reader = if isolate {
-        let mut child = Command::new("/proc/self/exe")
+        let mut command = Command::new("/proc/self/exe");
+        command
             .arg("helper")
             .env_clear()
             .current_dir("/")
             .stdin(source)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .stderr(Stdio::null());
+        // SAFETY: In the forked child use only a raw syscall with integer
+        // arguments and capture errno on failure. CLOEXEC keeps Rust's spawn
+        // error pipe usable until exec and leaves the parent's table alone.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::syscall(
+                    libc::SYS_close_range,
+                    3u32,
+                    u32::MAX,
+                    libc::CLOSE_RANGE_CLOEXEC,
+                ) < 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = command.spawn()?;
         let output = child.stdout.take().context("missing pipe")?;
         Reader::Process(Process {
             child,
