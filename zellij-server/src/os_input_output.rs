@@ -230,29 +230,80 @@ fn build_command(
 // If the client ever becomes responsive again, we'll send one final "Buffer full" message so it
 // knows what happened.
 const CLIENT_BUFFER_LIMIT: usize = 5000;
+const CLIENT_PAYLOAD_LIMIT: usize = 256 * 1024 * 1024;
+
+// Count retained capacity of bulk payloads, including vector storage for text.
+// This avoids serializing on the router thread. Control messages and other
+// structured metadata still have the existing count limit.
+fn queued_payload_bytes(msg: &ServerToClientMsg) -> usize {
+    fn lines(values: &Vec<String>) -> usize {
+        values.capacity() * std::mem::size_of::<String>()
+            + values.iter().map(String::capacity).sum::<usize>()
+    }
+
+    use ServerToClientMsg::*;
+    match msg {
+        Render { content } => content.capacity(),
+        RenderFrame { frame } => frame.capacity(),
+        Log { lines: text } | LogError { lines: text } => lines(text),
+        CliPipeOutput { pipe_name, output } => pipe_name.capacity() + output.capacity(),
+        PaneRenderUpdate {
+            viewport,
+            scrollback,
+            ..
+        } => lines(viewport) + scrollback.as_ref().map_or(0, lines),
+        ForwardQueryToHost { query_bytes, .. } => query_bytes.capacity(),
+        EmitNestedSessionFrame { payload_bytes } => payload_bytes.capacity(),
+        PaneMirror { payload } => payload.capacity(),
+        SessionEvent { json } => json.capacity(),
+        SessionPreview {
+            preview: Some(preview),
+        } => {
+            preview.contents.capacity()
+                + preview
+                    .tabs
+                    .iter()
+                    .flat_map(|tab| &tab.panes)
+                    .filter_map(|pane| pane.contents.as_ref())
+                    .map(String::capacity)
+                    .sum::<usize>()
+        },
+        _ => 0,
+    }
+}
 
 #[derive(Clone)]
 struct ClientBuffer {
-    sender: channels::Sender<ServerToClientMsg>,
+    sender: channels::Sender<(ServerToClientMsg, usize)>,
     queued: Arc<AtomicUsize>,
+    bytes: Arc<AtomicUsize>,
     limit: usize,
+    byte_limit: usize,
 }
 
 struct ClientBufferReceiver {
-    receiver: channels::Receiver<ServerToClientMsg>,
+    receiver: channels::Receiver<(ServerToClientMsg, usize)>,
     queued: Arc<AtomicUsize>,
+    bytes: Arc<AtomicUsize>,
 }
 
 fn client_buffer(limit: usize) -> (ClientBuffer, ClientBufferReceiver) {
     let (sender, receiver) = channels::unbounded();
     let queued = Arc::new(AtomicUsize::new(0));
+    let bytes = Arc::new(AtomicUsize::new(0));
     (
         ClientBuffer {
             sender,
             queued: queued.clone(),
+            bytes: bytes.clone(),
             limit,
+            byte_limit: CLIENT_PAYLOAD_LIMIT,
         },
-        ClientBufferReceiver { receiver, queued },
+        ClientBufferReceiver {
+            receiver,
+            queued,
+            bytes,
+        },
     )
 }
 
@@ -262,16 +313,35 @@ impl ClientBuffer {
             self.queued.fetch_sub(1, Ordering::AcqRel);
             return Err(TrySendError::Full(msg));
         }
-        self.sender.send(msg).map_err(|err| {
+        let charge = queued_payload_bytes(&msg);
+        if charge != 0
+            && self
+                .bytes
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                    used.checked_add(charge)
+                        .filter(|total| *total <= self.byte_limit)
+                })
+                .is_err()
+        {
             self.queued.fetch_sub(1, Ordering::AcqRel);
-            TrySendError::Disconnected(err.0)
-        })
+            return Err(TrySendError::Full(msg));
+        }
+        self.sender
+            .send((msg, charge))
+            .map_err(|channels::SendError((msg, charge))| {
+                self.bytes.fetch_sub(charge, Ordering::Relaxed);
+                self.queued.fetch_sub(1, Ordering::AcqRel);
+                TrySendError::Disconnected(msg)
+            })
     }
 }
 
 impl ClientBufferReceiver {
     fn recv(&self) -> Option<ServerToClientMsg> {
-        let msg = self.receiver.recv().ok()?;
+        let (msg, charge) = self.receiver.recv().ok()?;
+        if charge != 0 {
+            self.bytes.fetch_sub(charge, Ordering::Relaxed);
+        }
         self.queued.fetch_sub(1, Ordering::AcqRel);
         Some(msg)
     }
@@ -285,16 +355,8 @@ struct ClientSender {
 
 impl ClientSender {
     pub fn new(client_id: ClientId, mut sender: IpcSenderWithContext<ServerToClientMsg>) -> Self {
-        // FIXME(hartan): This queue is responsible for buffering messages between server and
-        // client. If it fills up, the client is disconnected with a "Buffer full" sort of error
-        // message. It was previously found to be too small (with depth 50), so it was increased to
-        // 5000 instead. This decision was made because it was found that a queue of depth 5000
-        // doesn't cause noticeable increase in RAM usage, but there's no reason beyond that. If in
-        // the future this is found to fill up too quickly again, it may be worthwhile to increase
-        // the size even further (or better yet, implement a redraw-on-backpressure mechanism).
-        // We, the zellij maintainers, have decided against an unbounded
-        // queue for the time being because we want to prevent e.g. the whole session being killed
-        // (by OOM-killers or some other mechanism) just because a single client doesn't respond.
+        // A slow client hits either the message count or the payload limit.
+        // Keep the existing disconnect behavior for both.
         let (client_buffer_sender, client_buffer_receiver) = client_buffer(CLIENT_BUFFER_LIMIT);
         std::thread::spawn(move || {
             let err_context = || format!("failed to send message to client {client_id}");

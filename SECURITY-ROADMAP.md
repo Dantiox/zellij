@@ -15,7 +15,7 @@ The [workflow](.github/workflows/terminal.yml) tests the filter in isolation, bu
 | [R1](#r1) | Regression tests for shipped restrictions | SA-11, AC-6 | Tests added |
 | [R2](#r2) | Private saved sessions | SC-28, AC-3 | Linux snapshots and index tested |
 | [R3](#r3) | Release provenance and dependency review | SI-7, SI-2 | Verification workflow added |
-| [R4](#r4) | Bounded IPC and authorization review | SI-10, SC-5, AC-3 | Planned |
+| [R4](#r4) | Bounded IPC and authorization review | SI-10, SC-5, AC-3 | Partial |
 | [R5](#r5) | SELinux pilot for the optional indicator | AC-6, CM-7 | Research |
 | [R6](#r6) | Separate IPC parser process | SC-39, SC-3 | Research |
 
@@ -60,9 +60,22 @@ The build job controls the artifact bytes and the digest it submits. Review work
 
 **Keep one faulty connection from exhausting resources or gaining extra authority.** SSDF PW.1 and PW.8. First map GUI, CLI, server and widget channels, their allowed operations, existing limits and failure handling. Record which checks already exist.
 
-- [ ] Measure legitimate large pastes, Kitty images, recordings and restores. Use those measurements to propose byte and queue limits. Account for aggregate memory across connections.
+- [x] Measure text, inline graphics, recordings and restores. Limit the encoded body before allocation and share a receive budget across connections in each process.
+- [x] Check interrupted reads, the small-message reserve, queue isolation and budget recovery in unit tests.
 - [ ] In disposable fixtures test boundary sizes, incomplete messages and slow consumers. Require bounded memory, a responsive second session and predictable cleanup. Check lengths before allocation wherever the protocol permits.
 - [ ] Document socket ownership, peer checks and permitted operations by connection state. Test normal CLI automation and reject operations outside that contract. A matching UID alone cannot distinguish trusted automation from another process under that UID.
+
+### Measurements and limits
+
+A local sample of 150 render frames from 14 recordings at 120×40 had an estimated largest wire message of 102,960 bytes. A disposable two-tab session at 180×56 reached 203,205 bytes during recording and restore. The CI fixtures round-trip a 4 MiB UTF-8 paste (4,194,329 wire bytes) and inline 1920×1080 RGBA (8,294,503 bytes). These samples cover common cases. A 100 MiB image can take over 133 MiB in base64, so the body ceiling leaves extra room for graphics and metadata. A frame combining multiple images can still exceed it.
+
+| Resource | Limit and behavior |
+| --- | --- |
+| Local synchronous protobuf body | 256 MiB in each direction. A refused read ends the connection because the body is still unread. A refused send returns an error before writing the header. |
+| Encoded bodies being read or decoded | 512 MiB per process. Bodies over 256 KiB start with a 256 KiB chunk, grow after each successful read and cannot use the last 8 MiB. Any small message can use the reserve. |
+| Server queue per client | 5,000 messages or 256 MiB of tracked bulk capacity, whichever fills first. Render data, text, mirror payloads and preview contents count toward this threshold. The existing slow-client disconnect policy applies. |
+
+The counter tracks requested buffer bytes and releases them on return or error. Allocator overhead, temporary reallocations, decoded objects, outgoing serialization, socket buffers and other queue metadata remain outside it. Each outbound queue has its own allowance. Total memory still depends on client count. Separate control protocols and peer authorization remain outside this change.
 
 ## R5
 

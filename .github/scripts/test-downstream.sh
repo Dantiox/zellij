@@ -18,7 +18,18 @@ snapshot_tests=(
     background_jobs::private_state::tests::private_snapshot_preserves_layout_identity
     background_jobs::private_state::tests::snapshot_rejects_links_and_invalid_names
 )
+ipc_tests=(
+    ipc::framing::tests::exact_boundary_and_interrupted_reads_release_the_budget
+    ipc::framing::tests::large_reads_leave_room_for_small_messages
+    ipc::tests::size_tests::utf8_paste_and_inline_graphics_roundtrip
+    ipc::tests::roundtrip_tests::server_client_contract
+    ipc::tests::socket_tests::multiple_messages_in_sequence
+    ipc::tests::socket_tests::receiver_recovers_from_an_undecodable_message
+)
 tests=(
+    os_input_output::os_input_output_tests::stalled_client_has_an_independent_payload_budget
+    os_input_output::os_input_output_tests::client_buffer_reports_disconnect_when_receiver_is_gone
+    os_input_output::os_input_output_tests::client_buffer_refuses_messages_when_limit_is_reached
     plugins::plugin_loader::widget_tests::widget_preopens_only_cache_and_inherits_no_environment
     panes::kitty_graphics::grid_state::grid_state_tests::virtual_placements::deleting_one_virtual_placement_keeps_the_other_image_reference
     panes::kitty_graphics::parser::parser_tests::unknown_unicode_placement_modes_are_not_treated_as_placeholders
@@ -50,5 +61,5 @@ run_checked zellij-terminal ignored window::reader_tests::desktop_readers_enforc
 # Separate processes keep the mask out of parallel tests and the build shell.
 (umask 0022; run_checked zellij-server normal "${tests[@]}" "${snapshot_tests[@]}")
 (umask 0077; run_checked zellij-server normal "${snapshot_tests[@]}")
-(umask 0022; run_checked zellij-utils normal "${index_tests[@]}")
+(umask 0022; run_checked zellij-utils normal "${index_tests[@]}" "${ipc_tests[@]}")
 (umask 0077; run_checked zellij-utils normal "${index_tests[@]}")

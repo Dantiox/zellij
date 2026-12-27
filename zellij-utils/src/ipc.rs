@@ -19,10 +19,13 @@ use std::{
 use crate::client_server_contract::client_server_contract::{
     ClientToServerMsg as ProtoClientToServerMsg, ServerToClientMsg as ProtoServerToClientMsg,
 };
+#[cfg(unix)]
 use prost::Message;
 
 mod attention_conversion;
 mod enum_conversions;
+mod framing;
+use framing::{read_protobuf_message, write_protobuf_message};
 mod protobuf_conversion;
 
 #[cfg(test)]
@@ -568,38 +571,6 @@ where
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         self.receiver.get_ref().set_read_timeout(timeout)
     }
-}
-
-// Protobuf wire format utilities
-fn read_protobuf_message<T: Message + Default>(
-    reader: &mut impl Read,
-) -> std::result::Result<T, IpcReceiveError> {
-    // Read length-prefixed protobuf message
-    let mut len_bytes = [0u8; 4];
-    reader
-        .read_exact(&mut len_bytes)
-        .map_err(|_| IpcReceiveError::Disconnected)?;
-    let len = u32::from_le_bytes(len_bytes) as usize;
-
-    let mut buf = vec![0u8; len];
-    reader
-        .read_exact(&mut buf)
-        .map_err(|_| IpcReceiveError::Disconnected)?;
-
-    T::decode(&buf[..]).map_err(|_| IpcReceiveError::Undecodable)
-}
-
-fn write_protobuf_message<T: Message>(writer: &mut impl Write, msg: &T) -> Result<()> {
-    let encoded = msg.encode_to_vec();
-    let len = encoded.len() as u32;
-
-    // we measure the length of the message and transmit it first so that the reader will be able
-    // to first read exactly 4 bytes (representing this length) and then read that amount of bytes
-    // as the actual message - this is so that we are able to distinct whole messages over the wire
-    // stream
-    writer.write_all(&len.to_le_bytes())?;
-    writer.write_all(&encoded)?;
-    Ok(())
 }
 
 // Protobuf helper functions

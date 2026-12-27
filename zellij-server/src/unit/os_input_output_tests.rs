@@ -384,6 +384,34 @@ fn client_buffer_refuses_messages_when_limit_is_reached() {
 }
 
 #[test]
+fn stalled_client_has_an_independent_payload_budget() {
+    let (mut slow, stalled) = client_buffer(4);
+    let frame = || ServerToClientMsg::RenderFrame {
+        frame: vec![0; 1024],
+    };
+    slow.byte_limit = queued_payload_bytes(&frame());
+    let peer = slow.clone();
+    assert!(slow.try_send(frame()).is_ok());
+    assert!(matches!(peer.try_send(frame()), Err(TrySendError::Full(_))));
+    assert_eq!(slow.queued.load(Ordering::Relaxed), 1);
+
+    let (fast, active) = client_buffer(4);
+    assert!(fast.try_send(frame()).is_ok());
+    assert_eq!(active.recv(), Some(frame()));
+    assert_eq!(fast.bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(stalled.recv(), Some(frame()));
+    assert!(peer.try_send(frame()).is_ok());
+    assert_eq!(stalled.recv(), Some(frame()));
+    drop(stalled);
+    assert!(matches!(
+        slow.try_send(frame()),
+        Err(TrySendError::Disconnected(_))
+    ));
+    assert_eq!(slow.bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(slow.queued.load(Ordering::Relaxed), 0);
+}
+
+#[test]
 fn client_buffer_reports_disconnect_when_receiver_is_gone() {
     let (buffer, receiver) = client_buffer(CLIENT_BUFFER_LIMIT);
     drop(receiver);
