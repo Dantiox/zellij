@@ -2968,6 +2968,44 @@ macro_rules! send_to_screen_priority_or_retry_queue {
     }};
 }
 
+// Only a connection that starts with an interactive handshake and is admitted
+// by the router may report host-terminal state. This is connection-role
+// separation, not authentication: same-UID peers can request a new attachment.
+struct HostEventAdmission {
+    began_as_participant: bool,
+    admitted: bool,
+}
+
+impl HostEventAdmission {
+    fn new(first: Option<&ClientToServerMsg>) -> Self {
+        Self {
+            began_as_participant: matches!(
+                first,
+                Some(ClientToServerMsg::FirstClientConnected { .. })
+                    | Some(ClientToServerMsg::AttachClient { .. })
+            ),
+            admitted: false,
+        }
+    }
+
+    fn participant_dispatched(&mut self) {
+        self.admitted = self.began_as_participant;
+    }
+
+    fn allows(&self, instruction: &ClientToServerMsg) -> bool {
+        self.admitted
+            || !matches!(
+                instruction,
+                ClientToServerMsg::DesktopNotificationResponse { .. }
+                    | ClientToServerMsg::HostTerminalThemeChanged { .. }
+                    | ClientToServerMsg::HostTerminalFocusChanged { .. }
+                    | ClientToServerMsg::NestedSessionFrameFromHost { .. }
+                    | ClientToServerMsg::SoftKeyboardVisibilityChanged { .. }
+                    | ClientToServerMsg::SetMobileRenderPreferences { .. }
+            )
+    }
+}
+
 pub(crate) fn route_thread_main(
     session_data: Arc<RwLock<Option<SessionMetaData>>>,
     session_state: Arc<RwLock<SessionState>>,
@@ -2981,6 +3019,7 @@ pub(crate) fn route_thread_main(
     let err_context = || format!("failed to handle instruction for client {client_id}");
     let mut seen_cli_pipes = HashSet::new();
     let mut consecutive_unknown_messages_received = 0;
+    let mut host_events = HostEventAdmission::new(first_instruction.as_ref());
     let mut first_instruction =
         first_instruction.map(|instruction| (instruction, ErrorContext::default()));
     let mut cleanup_requested = false;
@@ -3076,6 +3115,13 @@ pub(crate) fn route_thread_main(
                         }
                         // don't do anything else for watchers
                         return Ok(should_break);
+                    }
+
+                    // Preserve the watcher allowlist above and the independent
+                    // token-owner check for forwarded host replies below.
+                    if !host_events.allows(&instruction) {
+                        log::debug!("Ignoring host-terminal event on an unadmitted connection");
+                        return Ok(false);
                     }
 
                     match instruction {
@@ -3507,6 +3553,7 @@ pub(crate) fn route_thread_main(
                             to_server
                                 .send(new_client_instruction)
                                 .with_context(err_context)?;
+                            host_events.participant_dispatched();
                         },
                         ClientToServerMsg::AttachClient {
                             cli_assets,
@@ -3534,6 +3581,7 @@ pub(crate) fn route_thread_main(
                                 to_server
                                     .send(attach_client_instruction)
                                     .with_context(err_context)?;
+                                host_events.participant_dispatched();
                             } else {
                                 let error = "This session does not allow web connections.";
                                 let _ = to_server.send(ServerInstruction::LogError(
@@ -3627,23 +3675,28 @@ pub(crate) fn route_thread_main(
                             token,
                             ref reply_bytes,
                         } => {
-                            // The client that owns this forward
-                            // answered — drop the in-flight entry
-                            // first so a later disconnect of that
-                            // client can't synthesize a spurious
-                            // empty reply for the same token.
-                            session_state
+                            // A host query can only be outstanding after the
+                            // screen exists. If it is gone, leave the token for
+                            // disconnect cleanup instead of consuming it on retry.
+                            let Some(ref senders) = senders else {
+                                return Ok(false);
+                            };
+                            // Match the server-selected owner before consuming the
+                            // token. Another connection must not answer on its
+                            // behalf or suppress its disconnect cleanup.
+                            if !session_state
                                 .write()
                                 .unwrap()
-                                .clear_forward_in_flight(token);
-                            let _ = send_to_screen_or_retry_queue!(
-                                senders,
+                                .claim_forward_reply(token, client_id)
+                            {
+                                log::debug!("Ignoring unowned or stale host-query reply");
+                                return Ok(false);
+                            }
+                            let _ = senders.send_to_screen(
                                 ScreenInstruction::ForwardedReplyFromHost {
                                     token,
                                     reply_bytes: reply_bytes.clone(),
                                 },
-                                instruction,
-                                retry_queue
                             );
                         },
                         ClientToServerMsg::HostTerminalThemeChanged { mode } => {
@@ -4424,6 +4477,85 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use zellij_utils::input::command::RunCommand;
+
+    #[test]
+    fn host_terminal_events_require_an_admitted_participant_opening() {
+        use zellij_utils::{data::HostTerminalThemeMode, input::cli_assets::CliAssets};
+
+        let host_events = [
+            ClientToServerMsg::DesktopNotificationResponse { raw_bytes: vec![] },
+            ClientToServerMsg::HostTerminalThemeChanged {
+                mode: HostTerminalThemeMode::Dark,
+            },
+            ClientToServerMsg::HostTerminalFocusChanged { focused: true },
+            ClientToServerMsg::NestedSessionFrameFromHost {
+                payload_bytes: vec![],
+            },
+            ClientToServerMsg::SoftKeyboardVisibilityChanged { visible: true },
+            ClientToServerMsg::SetMobileRenderPreferences {
+                single_pane: true,
+                fit: false,
+            },
+        ];
+        let cli = ClientToServerMsg::Action {
+            action: Action::WriteChars {
+                chars: "synthetic".into(),
+            },
+            terminal_id: None,
+            client_id: None,
+            is_cli_client: true,
+        };
+        let watcher = ClientToServerMsg::AttachWatcherClient {
+            terminal_size: Default::default(),
+            is_web_client: false,
+        };
+        for first in [
+            None,
+            Some(&cli),
+            Some(&watcher),
+            Some(&ClientToServerMsg::ConnStatus),
+        ] {
+            let mut gate = HostEventAdmission::new(first);
+            assert!(host_events.iter().all(|event| !gate.allows(event)));
+            // A later participant request cannot upgrade a nonparticipant opening.
+            gate.participant_dispatched();
+            assert!(host_events.iter().all(|event| !gate.allows(event)));
+            // CLI, discovery, pane subscriptions and token-bearing host replies
+            // retain their existing, separate checks.
+            assert!(gate.allows(&cli));
+            assert!(gate.allows(&ClientToServerMsg::RequestSessionList));
+            assert!(gate.allows(&ClientToServerMsg::RequestSessionAttention {
+                include_command_text: false
+            }));
+            assert!(gate.allows(&ClientToServerMsg::SubscribeToPaneRenders {
+                pane_ids: vec![],
+                scrollback: None,
+                ansi: false
+            }));
+            assert!(gate.allows(&ClientToServerMsg::ForwardedReplyFromHost {
+                token: 1,
+                reply_bytes: vec![]
+            }));
+        }
+        for first in [
+            ClientToServerMsg::FirstClientConnected {
+                cli_assets: CliAssets::default(),
+                is_web_client: false,
+            },
+            ClientToServerMsg::AttachClient {
+                cli_assets: CliAssets::default(),
+                tab_position_to_focus: None,
+                pane_to_focus: None,
+                is_web_client: true,
+            },
+        ] {
+            let mut gate = HostEventAdmission::new(Some(&first));
+            // A web attachment denied by the existing sharing check stays here.
+            assert!(host_events.iter().all(|event| !gate.allows(event)));
+            gate.participant_dispatched();
+            assert!(host_events.iter().all(|event| gate.allows(event)));
+        }
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

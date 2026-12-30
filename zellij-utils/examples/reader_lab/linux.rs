@@ -7,7 +7,7 @@ use std::sync::mpsc::{sync_channel, Receiver};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use zellij_utils::client_server_contract::client_server_contract::ServerToClientMsg as Envelope;
-use zellij_utils::ipc::{IpcReceiveError, ServerToClientMsg};
+use zellij_utils::ipc::{isolated_reader::IsolatedReader, IpcReceiveError, ServerToClientMsg};
 use zellij_utils::structured_render::{decode, FrameBuilder, WireCell};
 
 #[path = "../../src/ipc/framing.rs"]
@@ -15,7 +15,7 @@ mod framing;
 #[path = "../../../zellij-terminal/src/window/ipc_filter.rs"]
 mod ipc_filter;
 
-const MAX_REPLY: usize = 256 * 1024;
+const MAX_REPLY: usize = zellij_utils::ipc::isolated_reader::MAX_RENDER;
 const SAMPLES: usize = 360;
 
 fn render(wire: Envelope) -> Result<Vec<u8>> {
@@ -244,7 +244,102 @@ fn check() -> Result<()> {
     healthy.receive(&wire, &frame)?;
     drop(link);
     healthy.finish()?;
+    mixed_stream_check()?;
     println!("helper checks passed");
+    Ok(())
+}
+
+// End-to-end receive-side framing using the actual generated server messages.
+// The normal check is externally time-bounded; the GUI fixture separately
+// exercises a nonblocking, deadline-bound exchange.
+fn mixed_stream_check() -> Result<()> {
+    fn message(wire: &mut Vec<u8>, msg: ServerToClientMsg) -> Result<()> {
+        framing::write_protobuf_message(wire, &Envelope::from(msg))?;
+        Ok(())
+    }
+    fn exchange(
+        input: &mut io::PipeWriter,
+        reader: &mut Reader,
+        body: &[u8],
+    ) -> std::result::Result<u32, IpcReceiveError> {
+        let Reader::Process(p) = reader else {
+            return Err(IpcReceiveError::Disconnected);
+        };
+        let mut reply = [0; 4];
+        input
+            .write_all(&(body.len() as u32).to_le_bytes())
+            .and_then(|_| input.write_all(body))
+            .and_then(|_| p.output.read_exact(&mut reply))
+            .map_err(|_| IpcReceiveError::Disconnected)?;
+        Ok(u32::from_le_bytes(reply))
+    }
+    let (_, first) = fixture(1)?;
+    let (_, next) = fixture(2)?;
+    let mut wire = Vec::new();
+    let messages = [
+        ServerToClientMsg::Connected,
+        ServerToClientMsg::RenderFrame { frame: first },
+        ServerToClientMsg::QueryTerminalSize,
+        ServerToClientMsg::RenderFrame { frame: next },
+        ServerToClientMsg::RenamedSession {
+            name: "synthetic".into(),
+        },
+    ];
+    for msg in messages.iter().cloned() {
+        message(&mut wire, msg)?;
+    }
+    let (mut link, mut healthy) = launch(true)?;
+    let (mut other, mut doomed) = launch(true)?;
+    let mut a = IsolatedReader::new(BufReader::new(io::Cursor::new(wire.clone())));
+    let mut b = IsolatedReader::new(BufReader::new(io::Cursor::new(wire)));
+    for expected in &messages[..3] {
+        let mut count = 0;
+        ensure!(
+            a.receive(|body| {
+                count += 1;
+                exchange(&mut link, &mut healthy, body)
+            })
+            .as_ref()
+                == Ok(expected)
+        );
+        ensure!(
+            b.receive(|body| {
+                count += 1;
+                exchange(&mut other, &mut doomed, body)
+            })
+            .as_ref()
+                == Ok(expected)
+        );
+        ensure!(
+            count
+                == if matches!(expected, ServerToClientMsg::RenderFrame { .. }) {
+                    2
+                } else {
+                    0
+                }
+        );
+    }
+    let Reader::Process(p) = &mut doomed else {
+        bail!("expected a helper");
+    };
+    p.child.kill()?;
+    ensure!(!p.child.wait()?.success());
+    ensure!(
+        b.receive(|body| exchange(&mut other, &mut doomed, body))
+            == Err(IpcReceiveError::Disconnected)
+    );
+    ensure!(b.receive(|_| panic!("failed stream reused")) == Err(IpcReceiveError::Disconnected));
+    drop(other);
+    drop(doomed);
+    ensure!(
+        a.receive(|body| exchange(&mut link, &mut healthy, body))
+            .as_ref()
+            == Ok(&messages[3])
+    );
+    ensure!(a.receive(|_| panic!("control reached helper")).as_ref() == Ok(&messages[4]));
+    drop(link);
+    healthy.finish()?;
+    println!("mixed framed-stream checks passed");
     Ok(())
 }
 

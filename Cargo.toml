@@ -192,6 +192,7 @@ pkg-fmt = "tgz"
 # See remarks in zellij_utils/Cargo.toml
 default = ["plugins_from_target", "vendored_curl", "web_server_capability", "terminal"]
 terminal = ["dep:zellij-terminal"]
+experimental-reader-broker = ["terminal", "zellij-terminal/experimental-reader-broker"]
 plugins_from_target = ["zellij-utils/plugins_from_target"]
 disable_automatic_asset_installation = ["zellij-utils/disable_automatic_asset_installation"]
 regenerate_protobuf = ["zellij-utils/regenerate_protobuf"]

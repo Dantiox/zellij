@@ -39,6 +39,7 @@ url = { workspace = true, optional = true }
 
 [features]
 test-support = []
+experimental-reader-broker = []
 system_fonts = []
 web_server_capability = [
     "dep:futures-util",

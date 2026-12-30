@@ -39,19 +39,43 @@ impl Drop for Lease<'_> {
 pub(super) fn read_protobuf_message<T: Message + Default>(
     reader: &mut impl Read,
 ) -> Result<T, IpcReceiveError> {
+    read_framed_with(reader, |data| {
+        T::decode(data).map_err(|_| IpcReceiveError::Undecodable)
+    })
+}
+
+// The encoded-byte lease remains held for the entire callback, including
+// a synchronous helper round trip. It cannot escape with a borrowed body.
+pub(super) fn read_framed_with<T>(
+    reader: &mut impl Read,
+    consume: impl FnOnce(&[u8]) -> Result<T, IpcReceiveError>,
+) -> Result<T, IpcReceiveError> {
     let mut prefix = [0; 4];
     reader
         .read_exact(&mut prefix)
         .map_err(|_| IpcReceiveError::Disconnected)?;
     let len = u32::from_le_bytes(prefix) as usize;
-    read_body(reader, len, MAX_FRAME, &RECEIVING)
+    read_body_with(reader, len, MAX_FRAME, &RECEIVING, consume)
 }
 
+#[cfg(test)]
 fn read_body<T: Message + Default>(
     reader: &mut impl Read,
     len: usize,
     max: usize,
     counter: &AtomicUsize,
+) -> Result<T, IpcReceiveError> {
+    read_body_with(reader, len, max, counter, |data| {
+        T::decode(data).map_err(|_| IpcReceiveError::Undecodable)
+    })
+}
+
+fn read_body_with<T>(
+    reader: &mut impl Read,
+    len: usize,
+    max: usize,
+    counter: &AtomicUsize,
+    consume: impl FnOnce(&[u8]) -> Result<T, IpcReceiveError>,
 ) -> Result<T, IpcReceiveError> {
     // Refusal must end the connection. Continuing would treat unread body
     // bytes as the next header and lose framing.
@@ -78,7 +102,7 @@ fn read_body<T: Message + Default>(
             .read_exact(&mut data[start..])
             .map_err(|_| IpcReceiveError::Disconnected)?;
     }
-    T::decode(data.as_slice()).map_err(|_| IpcReceiveError::Undecodable)
+    consume(data.as_slice())
 }
 
 pub(super) fn write_protobuf_message<T: Message>(
@@ -103,6 +127,25 @@ pub(super) fn write_protobuf_message<T: Message>(
 mod tests {
     use super::*;
     use crate::ipc::{ClientToServerMsg, ProtoClientToServerMsg};
+
+    #[test]
+    fn callback_holds_the_receive_lease_and_releases_it_on_failure() {
+        let counter = AtomicUsize::new(0);
+        let body = [1, 2, 3];
+        let result: Result<(), IpcReceiveError> = read_body_with(
+            &mut body.as_slice(),
+            body.len(),
+            MAX_FRAME,
+            &counter,
+            |data| {
+                assert_eq!(counter.load(Ordering::Relaxed), body.len());
+                assert_eq!(data, body);
+                Err(IpcReceiveError::Disconnected)
+            },
+        );
+        assert_eq!(result, Err(IpcReceiveError::Disconnected));
+        assert_eq!(counter.load(Ordering::Relaxed), 0);
+    }
 
     #[test]
     fn exact_boundary_and_interrupted_reads_release_the_budget() {

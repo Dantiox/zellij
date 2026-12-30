@@ -33,6 +33,18 @@ impl App {
         }
         match applied {
             Ok(applied) => {
+                #[cfg(all(
+                    target_os = "linux",
+                    target_arch = "x86_64",
+                    feature = "experimental-reader-broker"
+                ))]
+                if let Some(probe) = self
+                    .surfaces
+                    .as_mut()
+                    .and_then(|s| s.presentation_probe.as_mut())
+                {
+                    probe.note_frame(applied.seq);
+                }
                 if let Some(hints) = hints {
                     self.momentum.note_frame(&hints, self.state.geometry());
                 }

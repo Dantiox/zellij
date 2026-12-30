@@ -1,0 +1,25 @@
+[Unit]
+Description=R5 disposable synthetic cache collector
+[Service]
+WorkingDirectory=/
+ExecStart=/usr/bin/env -i HOME=%h %h/.local/bin/r5-cache-pilot
+ExecReload=/usr/bin/env -i HOME=%h %h/.local/bin/r5-cache-pilot --refresh
+Restart=no
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivatePIDs=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/.local/bin/r5-cache-pilot
+BindPaths=%h/.cache/zellij-power-pilot:%h/.cache/zellij-power-pilot
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=

@@ -1747,8 +1747,14 @@ impl SessionState {
     pub fn mark_forward_in_flight(&mut self, token: u32, client_id: ClientId) {
         self.forwards_in_flight.insert(token, client_id);
     }
-    pub fn clear_forward_in_flight(&mut self, token: u32) {
+    /// Consume a host-query reply only once, and only from the client that
+    /// was assigned this token by the server.
+    pub fn claim_forward_reply(&mut self, token: u32, client_id: ClientId) -> bool {
+        if self.forwards_in_flight.get(&token) != Some(&client_id) {
+            return false;
+        }
         self.forwards_in_flight.remove(&token);
+        true
     }
     /// Client to route a host-query forward to. Prefers whichever
     /// client most recently interacted with the session; falls back
@@ -3414,12 +3420,32 @@ theme \"first\"
     }
 
     #[test]
-    fn clear_forward_in_flight_removes_entry() {
+    fn owner_forward_reply_consumes_token_once() {
         let mut s = with_client(1);
         s.mark_forward_in_flight(42, 1);
-        s.clear_forward_in_flight(42);
-        // After clear, removing the client yields no stuck tokens.
+        assert!(s.claim_forward_reply(42, 1));
+        assert!(!s.claim_forward_reply(42, 1));
         assert!(s.remove_client(1).is_empty());
+    }
+
+    #[test]
+    fn foreign_forward_reply_preserves_owner_and_disconnect_cleanup() {
+        let mut s = with_client(1);
+        s.clients.insert(2, None);
+        s.mark_forward_in_flight(42, 1);
+        s.mark_forward_in_flight(43, 2);
+        // Neither another attached client nor an unknown token may clear
+        // a real pending forward. The owning client can still complete it.
+        assert!(!s.claim_forward_reply(42, 2));
+        assert!(!s.claim_forward_reply(999, 2));
+        assert!(s.claim_forward_reply(43, 2));
+        assert_eq!(s.forwards_in_flight.get(&42), Some(&1));
+        assert!(s.claim_forward_reply(42, 1));
+        s.mark_forward_in_flight(44, 1);
+        assert!(!s.claim_forward_reply(44, 2));
+        assert_eq!(s.remove_client(1), vec![44]);
+        // A late reply cannot resurrect the disconnected client's token.
+        assert!(!s.claim_forward_reply(44, 1));
     }
 }
 

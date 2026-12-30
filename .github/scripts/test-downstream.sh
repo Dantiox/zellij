@@ -22,6 +22,16 @@ ipc_tests=(
     ipc::peer::tests::both_local_endpoints_match_the_current_user
     ipc::peer::tests::unknown_and_different_users_are_denied
     ipc::peer::tests::selinux_context_includes_the_entire_range
+    ipc::framing::tests::callback_holds_the_receive_lease_and_releases_it_on_failure
+    ipc::isolated_reader::tests::actual_receiver_handoff_preserves_prefetched_bytes
+    ipc::isolated_reader::tests::mixed_messages_keep_order_and_control_out_of_helper
+    ipc::isolated_reader::tests::large_native_startup_frame_uses_the_bounded_helper_path
+    ipc::isolated_reader::tests::diagnostic_classes_do_not_recover_a_failed_stream
+    ipc::isolated_reader::tests::malformed_outer_fields_never_fall_back_to_control_decoder
+    ipc::isolated_reader::tests::failed_reader_drops_buffered_transport
+    ipc::isolated_reader::tests::unwinding_validator_cannot_resume_the_stream
+    ipc::isolated_reader::tests::bad_helper_reply_poisoned_even_with_prefetched_control
+    ipc::isolated_reader::tests::invalid_structured_frame_and_over_limit_render_fail_closed
     ipc::framing::tests::exact_boundary_and_interrupted_reads_release_the_budget
     ipc::framing::tests::large_reads_leave_room_for_small_messages
     ipc::framing::tests::interrupted_bulk_read_keeps_an_independent_reader_responsive
@@ -32,6 +42,10 @@ ipc_tests=(
     ipc::tests::socket_tests::receiver_recovers_from_an_undecodable_message
 )
 tests=(
+    session_state_tests::owner_forward_reply_consumes_token_once
+    session_state_tests::foreign_forward_reply_preserves_owner_and_disconnect_cleanup
+    session_state_tests::remove_client_returns_stuck_forward_tokens
+    route::tests::host_terminal_events_require_an_admitted_participant_opening
     route::tests::watcher_registration_is_once_per_connection
     route::tests::cli_actions_falling_back_to_the_cli_client_id_are_ephemeral
     route::tests::cli_actions_attributed_to_an_attached_client_are_not_ephemeral
@@ -90,6 +104,15 @@ if [[ $(uname -sm) == 'Linux x86_64' ]]; then
     # Simulate extra descriptors inherited from a test runner.
     lab="${CARGO_TARGET_DIR:-target}/debug/examples/reader_lab"
     timeout 30 "$lab" check 3</dev/null 17</dev/null
+    # The helper receives synthetic render-only packets from two disposable GUI windows.
+    run_checked zellij-terminal normal window::isolated_reader_tests::parent_checks_the_exact_envelope_and_reply
+    ZELLIJ_READER_LAB="$(realpath "$lab")" run_checked zellij-terminal ignored \
+        window::isolated_reader_tests::broker_bounds_io_and_reaps_only_its_own_helper \
+        window::isolated_reader_tests::isolated_frames_reach_terminal_state_and_dispatch_input \
+        window::isolated_reader_tests::isolated_render_frames_reach_windows_and_survive_a_peer_failure
+    # Compile live integration separately. Release builds keep the feature off.
+    timeout 900 cargo check --locked --profile test -p zellij-terminal \
+        --no-default-features --features experimental-reader-broker
     # Exercise the marker stream without requiring a Wayland display.
     bytes=$(timeout 30 "$lab" process 120 --markers | wc -c)
     (( bytes == 380 * 8 ))

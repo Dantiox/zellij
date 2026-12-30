@@ -351,6 +351,8 @@ impl Rendering {
                 pacer: Pacer::new(None),
                 display_recheck: Instant::now(),
                 awaiting_first_present: true,
+                #[cfg(test)]
+                successful_swaps: 0,
             },
             placement: Placement {
                 startup: self.startup,

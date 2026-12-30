@@ -160,15 +160,29 @@ impl App {
                 layer: self.scroll.is_active().then_some(&self.layer),
             },
         );
+        #[cfg(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            feature = "experimental-reader-broker"
+        ))]
+        if let Some(probe) = surfaces.presentation_probe.as_mut() {
+            probe.before_swap();
+        }
         if let Err(e) = surfaces.surface.swap_buffers(&surfaces.context) {
             report!("buffer swap failed: {}", e);
-        } else if self.wayland {
-            if self.timing.awaiting_first_present {
-                self.timing.awaiting_first_present = false;
-                self.follow_display();
-            } else {
-                // A move between equal-scale outputs need not generate Moved.
-                self.follow_display_occasionally();
+        } else {
+            #[cfg(test)]
+            {
+                self.timing.successful_swaps += 1;
+            }
+            if self.wayland {
+                if self.timing.awaiting_first_present {
+                    self.timing.awaiting_first_present = false;
+                    self.follow_display();
+                } else {
+                    // A move between equal-scale outputs need not generate Moved.
+                    self.follow_display_occasionally();
+                }
             }
         }
         self.timing.pacer.drawn(Instant::now());

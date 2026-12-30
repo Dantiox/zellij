@@ -44,6 +44,12 @@ mod conductor;
 mod desktop;
 pub(crate) mod notice;
 mod platform;
+#[cfg(all(
+    target_os = "linux",
+    target_arch = "x86_64",
+    feature = "experimental-reader-broker"
+))]
+mod presentation_probe;
 mod run;
 mod terminal_app;
 #[cfg(freedesktop)]
@@ -185,6 +191,8 @@ impl ProxySink {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod ipc_filter;
 #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod isolated_reader_tests;
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
 mod reader_tests;
 
 impl RenderSink for ProxySink {
@@ -221,6 +229,12 @@ impl RenderSink for ProxySink {
 // Fields drop in declaration order: the EGL surface and context must go before the
 // window, whose native surface they draw to.
 struct Surfaces {
+    #[cfg(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        feature = "experimental-reader-broker"
+    ))]
+    presentation_probe: Option<presentation_probe::PresentationProbe>,
     renderer: Renderer,
     surface: Surface<WindowSurface>,
     context: PossiblyCurrentContext,
@@ -296,6 +310,8 @@ struct Timing {
     pacer: Pacer,
     display_recheck: Instant,
     awaiting_first_present: bool,
+    #[cfg(test)]
+    successful_swaps: u64,
 }
 
 struct Placement {
@@ -528,6 +544,18 @@ impl App {
     }
 
     pub(crate) fn wake_deadline(&mut self, now: Instant) -> Option<Instant> {
+        #[cfg(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            feature = "experimental-reader-broker"
+        ))]
+        if let Some(probe) = self
+            .surfaces
+            .as_mut()
+            .and_then(|s| s.presentation_probe.as_mut())
+        {
+            probe.pump();
+        }
         let gliding = self.advance_momentum(now);
         self.advance_scroll_animations(now);
         let blinks = self.anything_blinks();

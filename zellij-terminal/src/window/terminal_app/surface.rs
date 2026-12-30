@@ -145,6 +145,14 @@ impl App {
 
         let size = window.inner_size();
         Ok(Surfaces {
+            #[cfg(all(
+                target_os = "linux",
+                target_arch = "x86_64",
+                feature = "experimental-reader-broker"
+            ))]
+            presentation_probe: crate::window::presentation_probe::PresentationProbe::opt_in(
+                &window,
+            ),
             _shell: Shell::attach(
                 &window,
                 &self.placement.remembered,

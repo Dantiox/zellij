@@ -16,8 +16,8 @@ The [workflow](.github/workflows/terminal.yml) tests the filter in isolation, bu
 | [R2](#r2) | Private saved sessions | SC-28, AC-3 | Linux snapshots and index tested |
 | [R3](#r3) | Release provenance and dependency review | SI-7, SI-2 | Verification workflow added |
 | [R4](#r4) | Bounded IPC and authorization review | SI-10, SC-5, AC-3 | Partial |
-| [R5](#r5) | SELinux pilot for the optional indicator | AC-6, CM-7 | Research |
-| [R6](#r6) | Separate IPC parser process | SC-39, SC-3 | Synthetic prototype |
+| [R5](#r5) | SELinux pilot for the optional indicator | AC-6, CM-7 | Enforcing VM pilot and physical resume tested |
+| [R6](#r6) | Separate IPC parser process | SC-39, SC-3 | Opt-in native broker tested, default unchanged |
 
 ## R1
 
@@ -63,11 +63,11 @@ The build job controls the artifact bytes and the digest it submits. Review work
 - [x] Measure text, inline graphics, recordings and restores. Limit the encoded body before allocation and share a receive budget across connections in each process.
 - [x] Check interrupted reads, the small-message reserve, queue isolation and budget recovery in unit tests.
 - [x] Use isolated reader and queue fixtures to check the receive reserve, incomplete reads, independent progress and accounting after shutdown.
-- [ ] Exercise the combined behavior in two disposable sessions with a slow consumer. Measure peak resident memory, responsiveness and cleanup separately from the byte counters.
+- [x] Exercise the combined behavior in two disposable sessions with a slow consumer. Measure peak resident memory, responsiveness and cleanup separately from the byte counters.
 - [x] Document socket ownership and current routing. Require matching Linux peer credentials, keep watcher routing read-only during registration and test ordinary CLI attribution.
 - [x] Limit the minute widget to clock operations and bounded power updates. Test existing grants and ordinary plugin behavior separately.
 - [x] Compare SELinux contexts on Linux session and desktop sockets, including the asynchronous shutdown client. Test matching sockets and synthetic domain and category mismatches.
-- [ ] Evaluate narrower per-operation rights for same-user clients while preserving CLI automation, session discovery, pane mirrors and the optional widget.
+- [x] Evaluate narrower per-operation rights for same-user clients while preserving CLI automation, session discovery, pane mirrors and the optional widget.
 
 ### Measurements and limits
 
@@ -104,6 +104,61 @@ When `/sys/fs/selinux/enforce` is visible, the process caches its own context fr
 
 Commands inside a pane retain their existing filesystem, network and privilege settings. A direct Zellij connection as another user, including root or a container with a different mapped UID, can fail even with a shared socket path. A client running under a different SELinux domain or category range can also lose direct access. This matters for explicit socket sharing with sandboxes. Same-user programs with the same label and socket access can still open a new interactive or CLI connection. This rule does not contain a compromised process running as the session owner.
 
+### Per-operation authority: host replies
+
+The existing session state records the client selected for each forwarded host
+query. A reply is now accepted only from that client and consumes the pending
+token once. Replies from another attached client, unknown tokens and duplicate
+replies are discarded before screen dispatch. Disconnect cleanup still releases
+the owning client's outstanding forwards. This is connection-scoped authority,
+not authentication of the executable or general containment of the same UID.
+CLI actions, discovery, pane mirrors and the widget interface are unchanged.
+The router also distinguishes a connection that starts with an interactive
+handshake and whose participant request is dispatched. Six host-terminal
+notifications are refused on other openings: desktop notification replies,
+theme and focus, nested frames, keyboard visibility and mobile preferences.
+A rejected web attachment does not gain these rights. The watcher allowlist,
+pre-registration discovery and mirror handlers and independent forwarded-reply
+token check remain in place. This separates connection roles, not processes
+or identities: a same-UID peer can still request an interactive attachment.
+
+The nine focused server regression checks passed: token ownership, duplicate and
+foreign replies, disconnect cleanup, the new role gate, watcher registration,
+CLI attribution and two independent slow-queue tests. The Unix-socket watcher
+test was blocked by the build sandbox (EPERM) but passed on the target laptop
+using the same test executable. Seven additional watcher, CLI and widget tests
+and all 82 pane mirror tests passed on that laptop.
+
+### Combined desktop slow-consumer measurement
+
+On the target Fedora/Sway Linux x86-64 laptop, the opt-in
+`.github/scripts/test-slow-consumer.py` opened two disposable real POSIX shell
+windows with separate private session sockets. It stopped only one window for
+approximately five seconds while submitting a synthetic producer at 60 and
+120 requests/s. The independent shell processed ten synthetic CLI probes
+during each pause, the producer completed, the paused client resumed, and the
+surviving shell worked after the other server was killed. A third candidate run
+also verified both names were discoverable by the CLI and all test-created
+server processes and sockets were removed.
+
+| Binary / requested cadence | Healthy before p50 | Healthy during p50/p95 | Peak combined RSS | Other session cleanup and survivor |
+| --- | ---: | ---: | ---: | ---: |
+| Installed 0.46.2, 60/s | 95.9 ms | 171.0 / 227.2 ms | 476,644 KiB | 306.4 ms |
+| Installed 0.46.2, 120/s | 96.0 ms | 184.2 / 213.2 ms | 468,108 KiB | 392.7 ms |
+| R4 candidate test profile, 60/s | 349.8 ms | 354.8 / 368.0 ms | 582,964 KiB | 605.3 ms |
+| R4 candidate test profile, 120/s | 347.1 ms | 352.7 / 360.1 ms | 579,804 KiB | 584.8 ms |
+
+Candidate SHA-256 (stripped executable):
+`4d77a7a77a4274aa5e55c15aac48bd1896c3f4816fd2bfc408f827f548c01be4`.
+The original installed executable's source provenance and build profile were
+not matched; the candidate is an unoptimized test-profile build transferred
+from the build environment. This is a functional isolation test, not a
+performance comparison. The latency includes two CLI launches, the RSS sum may
+count shared pages twice, the requested producer cadence is not a GUI frame
+rate, and the synthetic workload does not establish saturation of the queue
+byte budget. The candidate check verified process as well as socket cleanup;
+the installed baseline checked socket cleanup only.
+
 ## R5
 
 **Assess the cost and benefit of a dedicated SELinux domain.** The optional indicator lives outside this repository. Run the pilot in a disposable enforcing VM with a synthetic cache. Compare against existing systemd restrictions first.
@@ -129,7 +184,7 @@ An isolated Linux trial used a private PID namespace and a masked home and user 
 - [x] Measure the cache watcher’s idle thread activity and test a paused reader with pending notifications.
 - [ ] Measure hardware wakeups and time to the first fresh frame after real suspend with the resume hook active.
 - [x] In a disposable service sandbox check that the SSH directory, unrelated home markers and session socket directory are hidden while sensor reads and cache updates work.
-- [ ] Test startup, suspend, resume, updates and removal. Review denials individually. Keep the login mapping unchanged. Drop the proposal if it requires recurring manual policy edits or adds no measurable restriction.
+- [x] Test startup, suspend, resume, updates and removal. Review denials individually. Keep the login mapping unchanged. Drop the proposal if it requires recurring manual policy edits or adds no measurable restriction.
 
 ### Cache notification measurements
 
@@ -155,12 +210,91 @@ A local parser check registered the new hook alongside the lock and unlock handl
 
 The existing idle manager reads the configuration on its next start. The user service must already be running. This adds no recurring timer and requires no session socket access. The collector and desktop configuration remain external to the fork.
 
+### Disposable enforcing VM policy pilot (2026-12-30)
+
+A new Fedora Cloud 45 x86-64 KVM guest used a freshly generated disposable
+login key and a private overlay of the official SHA-256 and OpenPGP-verified
+[Fedora Cloud image](https://fedoraproject.org/cloud/download/). Neither the
+host SELinux policy, its login mapping, nor existing guests were modified.
+The [synthetic fixture](.github/scripts/r5-pilot/) retained the actual
+systemd service hardening, published only synthetic status and refresh files,
+and attempted explicit nonsecret access probes.
+
+The same-UID direct run could read the two synthetic home markers and connect
+to a synthetic socket. Under the existing systemd restrictions both home
+markers and the socket were hidden (ENOENT). A world-readable synthetic file
+labeled var_lib_t remained readable. The dedicated domain preserved the
+cache writes and reload, hid the two home markers, and refused the synthetic
+socket and var-lib file (EACCES). Its effective policy had no allow rule for
+var_lib_t file read, nor user_tmp_t sock_file write or unconfined_t socket
+connectto; socket creation and the dedicated cache write were allowed.
+AVC collection returned no matching records, even with dontaudit temporarily
+disabled and a scoped syscall audit rule. The observed access results and
+loaded policy were checked individually; no denied probe was granted.
+
+The executable transitioned to r5_cache_pilot_t under the existing
+NoNewPrivileges and namespace settings. A replacement executable received
+its persistent custom label via restorecon and restarted in the same domain;
+new cache files retained their custom type. An initial fixture stop timed
+out because it was PID 1 in PrivatePIDs; adding an explicit SIGTERM handler
+fixed the synthetic fixture without weakening the service. Clean removal
+stopped it with Result=success and MainPID=0, restored ordinary labels,
+removed the module, and confirmed the login mapping was unchanged.
+
+The guest actually entered ACPI S3 (QMP suspended, kernel PM suspend entry
+deep) and resumed (QMP system_wakeup, kernel S3 wake and suspend exit).
+The guest logind monitor received PrepareForSleep(false) and requested
+nonblocking reload. The fresh synthetic sample appeared about 89.7 ms
+after the monitor timestamp (CLOCK_BOOTTIME). The guest remained enforcing,
+and the test module was removed before the guest was shut down.
+
+**Decision:** retain the synthetic policy pilot as evidence, not as a
+deployable policy. The extra file read restriction is measurable and no
+policy edit was needed for an executable update, but the actual external
+collector's UPower/udev, hardware sensors, and packaging/label installation
+still need separate evaluation before deployment. This guest test is not a
+real laptop suspend, physical wakeup measurement, or first rendered widget
+frame. That checklist item stays open.
+
+### Physical laptop suspend and resume
+
+The [read-only physical-resume observer](.github/scripts/r5-pilot/r5-physical-resume.py)
+copied only the deployed collector's status and refresh marker into an isolated
+headless widget fixture. The real collector cache was never modified by the
+observer, and the fixture had a distinct synthetic stale value. A user-approved
+real laptop s2idle cycle was confirmed by the kernel journal and a 2.501 s
+CLOCK_BOOTTIME versus CLOCK_MONOTONIC jump. The first fresh recorded frame
+appeared within 6.964 s of the observed logind resume, 29.117 ms after mirroring
+the cache. The existing main swayidle process predated the configured reload
+hook, and the service reload timestamp did not change; this is **not** evidence
+that the configured hook ran.
+
+A second user-approved cycle used a temporary swayidle instance containing
+only the exact configured after-resume command. The primary idle manager was
+left untouched. The kernel confirmed s2idle and the observed clock jump was
+10.285 s. The temporary swayidle journal showed the logind resume signal,
+then command launch 21.9 ms later. The service's ExecReload timestamp advanced,
+its process returned 0, the collector PID remained 423115, and the refreshed
+marker was observed 276.761 ms after the observer's logind resume signal. The
+stale widget was verified, but a matching fresh frame was not observed within
+the subsequent 10 s recorder window; the direct hook-to-frame acceptance
+criterion remains open. The temporary hook, recorder and scratch cache were
+removed after the test. The original idle manager and collector remained active.
+
+The kernel's system-wide power wakeup counter increased by 166 and 345 during
+the two observation windows; CPU idle-state entry counters increased by 607,885
+and 440,915 respectively. The windows span awake work and suspend, have
+different lengths, and include other user processes. These are hardware/system
+counter observations, not widget-attributed wakeups; neither compares idle
+energy with and without the widget. The item remains open for a controlled,
+attributed wakeup comparison and the direct hook-to-fresh-frame measurement.
+
 ## R6
 
 **Evaluate isolating the parser address space.** SSDF PW.1 and PW.2. Compare a prototype with the existing reader on identical hardware and workloads.
 
 - [x] Specify the synthetic helper’s descriptors, privileges and reply format. Validate its output in the parent. Check that an independent helper continues after the first exits abnormally.
-- [ ] Design the production broker and test window and shell continuity with disposable sessions.
+- [x] Design the production broker and test window and shell continuity with disposable sessions.
 - [x] Measure the isolated transfer path and compositor feedback for a one-pixel test surface on a 120 Hz display.
 - [ ] Record baseline and candidate p50/p95/p99 frame times, input latency, CPU time, peak memory and idle wakeups at 60 and 120 Hz. Measure actual presentation separately from the compositor's advertised refresh rate.
 - [x] Set preliminary limits from repeated synthetic runs and keep the prototype off the default path.
@@ -171,6 +305,133 @@ The existing idle manager reads the configuration on its next start. The user se
 The [reader example](zellij-utils/examples/reader_lab/) compares the existing reader with a separate process using the same protobuf conversion and Linux x86-64 seccomp code. It accepts synthetic render messages through a one-way pipe. A child process receives no session, Wayland or recording descriptor. The original process prototype returned length-prefixed frame bytes. The current version returns a checked length. The parent validates the corresponding suffix of its own message against a known fixture and decodes the structured frame. CI checks the helper configuration, reply bounds and independent progress after terminating one of two helpers. The production terminal continues using the restricted thread.
 
 In the desktop client, the sender and receiver share a duplex session connection. Passing a duplicate to the child would also give it a path to send commands. A future design must keep peer checks, session ownership, clipboard policy, host replies, recording, window routing and frame acknowledgments in the parent. The parent must validate replies without a fixture, handle timeouts and terminate only the affected connection on failure. Resuming parsing midstream after a failed helper could lose prefetched bytes.
+
+### Native render-only test fixture
+
+The [opt-in GUI fixture](zellij-utils/examples/reader_lab/README.md#opt-in-graphical-integration-fixture-r6)
+exercises a disposable pair of native Zellij windows through the existing
+filtered client loop. Its coordinator feeds each helper bounded canonical
+render-only messages and independently checks the exact envelope, reply length,
+and structured frame. It uses a monotonic three-second deadline for both pipe
+directions, keeps all session, window and input authority outside the child,
+and discards a failed helper without retrying its request. It tests a paused
+helper and a separate killed helper, frame acknowledgments, successful graphics
+buffer swaps and synthetic keyboard dispatch in the surviving window.
+
+This fixture uses simulated connections. The live trials below cover socket
+framing and disposable shells. The fixed candidate completed twelve headless
+runs with feedback for all 1,277 swaps. Physical release measurements and
+the remaining promotion checks are still open.
+
+### Candidate receive-side broker
+
+The candidate `ipc::isolated_reader::IsolatedReader` consumes the **original**
+buffered read stream by ownership. The experimental
+`IpcReceiverWithContext<ServerToClientMsg>::into_isolated_reader` handoff
+moves the same `BufReader`, so bytes prefetched during the ordinary handshake
+are not lost or read from a cloned transport. It retains the shared encoded-byte
+receive lease until the parent callback returns, including during the helper
+exchange. The helper receives only the body of an exact canonical render
+envelope; it cannot select a destination, acknowledge a frame or send commands.
+The parent rejects repeated/unknown outer fields, noncanonical lengths, oversized
+or invalid frames and incorrect replies, without trying another decoder for a
+malformed envelope. Existing known control variants still use the ordinary
+protobuf converter in the parent. This limits the experiment to render messages,
+not the complete IPC parser.
+
+On any failure the candidate permanently poisons that stream. The coordinator
+drops the owned read stream and must close the remaining sender/connection
+and reap its helper rather than recover or forward prefetched bytes. Other windows use separate streams and helpers;
+the sender and session ownership remain in the parent. The mixed-stream check
+uses the real serialized server contract, alternates control and render
+messages, then kills one helper with control bytes already buffered.
+The graphical fixture uses the same candidate route for each complete synthetic
+packet and the separate deadline-bound process exchange. It verifies
+that the affected stream cannot continue and that the healthy stream can.
+
+For live integration, construct the helper before applying the existing reader
+thread filter; retain the sole buffered reader and existing peer verification,
+keep the parent control path and sender unchanged, and use the deadline-bound
+pipe exchange from the graphical fixture (not the blocking lab check). The
+helper lifecycle belongs to an unrestricted coordinator: the existing filtered
+reader cannot signal or reap a process and must not gain those privileges.
+The candidate's shared 4 MiB render cap (previously 256 KiB) and strict outer
+encoding are intentionally narrower than the current 256 MiB framing limit;
+real graphics and recorded workloads must establish a compatible bound before
+enabling this path. A single
+ordered stream cannot deliver controls queued behind a stalled frame without
+changing the protocol. The shared lease counts encoded buffers, not decoded
+values, socket queues or helper RSS.
+
+### Opt-in live broker verification (2026-12-30)
+
+The experimental Linux x86-64 native integration requires both a build
+with `--features experimental-reader-broker` and the explicit local
+environment variable `ZELLIJ_EXPERIMENTAL_READER_LAB` pointing to an absolute
+reviewed, built helper. The default executable feature set and runtime reader
+remain unchanged. Remote session messages do not activate or select a helper.
+
+Each local connection starts a separate unrestricted owner/coordinator thread
+before the filtered client loop is started. The helper is launched with no
+environment, three standard descriptors only, no-new-privileges and a
+parent-death signal tied to its owning coordinator lifetime. It retains its
+own parser seccomp policy. The filtered socket reader transfers only a bounded
+render-envelope copy through a one-job channel, retaining the shared receive
+lease through the response. The coordinator uses the existing absolute
+three-second bidirectional pipe deadline and is solely responsible for signal
+and reap. A failure closes the queue and permanently poisons the receive path;
+there is no fallback or midstream recovery. Server commands, acknowledgments
+and the actual session socket stay in the existing parent.
+
+The stripped experimental executable SHA-256 was
+`9a1032ea99370d0c4ba5f2507f50412c41619df04e61fb5ae9e716ce4e6fa262`
+and helper SHA-256 was
+`d838b5621507977a79d2f0ead3d6a0d47ee17c1a7de6bf797836beb0e7055130`.
+The mixed-stream helper check and three focused terminal fixture tests passed.
+The opt-in `.github/scripts/test-live-reader-broker.py` opened two real
+independent Wayland windows with actual POSIX shells and private session
+sockets. One trial stopped the exact owned helper; another killed it.
+The failed helper disappeared about 3.20 s and 0.69 s respectively, measured
+from failure injection through the independent CLI probes and cleanup check.
+Both shells remained responsive, the unaffected client received 18 structured
+render messages versus 9 before the failure in each run, no replacement helper
+was created for the failed connection, and both test sessions and helpers
+were cleaned up. The recording was synthetic and temporary.
+
+These checks distinguish real socket and shell continuity from the earlier
+simulated fixture. They do not prove compatibility with oversized graphics,
+remote transports, or a full release build. The rendered frame records
+measure reception, not presentation. Actual desktop presentation and the
+performance/promotion checks remain separate.
+
+### Target laptop verification (2026-12-30)
+
+The exact R6 v2 patch was applied to `c7a9f8f`. On Linux x86-64, the helper
+and terminal test harness were built with Rust 1.95.0, transferred to the
+target Fedora/Secureblue laptop, and verified by SHA-256 before execution.
+The native display was the active Sway Wayland session (not a headless
+compositor). No changes were made to the installed terminal or main checkout.
+
+| Test on the target laptop | Result |
+| --- | --- |
+| `reader_lab check` (mixed framed stream and helper isolation) | Passed |
+| `window::isolated_reader_tests` headless tests | 3/3 passed |
+| `isolated_render_frames_reach_windows_and_survive_a_peer_failure` | 1/1 passed (0.26 s) |
+
+The two-window fixture reached successful graphics buffer swaps, validated the
+expected glyphs and ACKs, intentionally terminated one helper, and verified
+continued rendering, ACK and synthetic keyboard dispatch in the survivor.
+The expected lost-connection notice appeared for the failed worker. The
+transferred executables reported a libcurl symbol-version warning, but all
+the above tests completed; this is not a native Fedora build compatibility
+or networking test.
+
+Separately, the currently installed baseline terminal (version 0.46.2)
+opened two disposable real shell sessions on Wayland, both accepted
+addressed input, and the second remained usable after terminating the first.
+This was not the candidate broker. The R6 fixture still uses simulated IPC,
+not production shells. The production integration and repeated end-to-end
+performance acceptance checklist remain open.
 
 ### Initial synthetic measurements
 
@@ -223,6 +484,69 @@ The display stayed at 120 Hz for all trials. The request rate used absolute dead
 
 One 60/s thread run accounted for all 264 discards in that row. It included an 8.09 s presentation gap while the time from request to commit remained below 3.1 ms. The cause is unknown. The repeat showed no such gap. At 120/s both modes sustained a median interval of one refresh. The runs were not phase-locked to scanout, so latency differences cannot be attributed solely to the reader. These measurements do not establish an improvement to the live terminal. The experiment remains opt-in.
 
+### Actual native-window presentation (partial)
+
+On the Fedora/Sway laptop, the same experimental-build binary (SHA-256 `3e87abdc8384033a52d6ffb2281ca27b56a27ff6c621d505385cc9bbe64af9b3`) ran with baseline versus opt-in broker. The new [measurement script](.github/scripts/measure-live-reader-broker.py) queries the actual EGL surface using `wp_presentation`, not a marker surface. All completed windows reported 1000×600 pixels, visible and focused, and 8,333,263 ns compositor refresh. Producers issued synthetic PTY updates at 60/120 per second, not a physical refresh-rate change. CPU and total peak RSS sum the GUI, server and helper if applicable. These are development-build samples, not release measurements.
+
+| Sample | Rate | Reader | Presented / requested swaps | Presentation intervals p50/p95/p99 ms | CLI→shell p50/p95/p99 ms | Active CPU ms | Peak RSS MiB | Idle CPU ms / voluntary switches |
+| --- | ---: | --- | ---: | --- | --- | ---: | ---: | --- |
+| Pilot (2 s) | 60 | baseline | 120/120 | 16.666/25.0/25.002 | 394.672/751.679/751.679 | 1070.0 | 270.9 | 10.0 / 56 |
+| Pilot (2 s) | 60 | broker | 120/120 | 16.666/16.676/16.682 | 349.388/735.104/735.104 | 1200.0 | 289.9 | 10.0 / 54 |
+| Trial 1 (3 s) | 60 | baseline | 180/180 | 16.666/16.682/25.002 | 394.32/742.678/742.678 | 1650.0 | 276.8 | 30.0 / 77 |
+| Trial 1 (3 s) | 60 | broker | 180/180 | 16.666/16.68/25.009 | 394.81/738.103/738.103 | 1760.0 | 295.1 | 20.0 / 75 |
+| Trial 1 (3 s) | 120 | baseline | 275/275 | 8.334/16.668/16.67 | 395.237/680.493/680.493 | 2940.0 | 274.5 | 10.0 / 69 |
+| Trial 1 (3 s) | 120 | broker | 279/279 | 8.334/16.668/16.669 | 388.408/621.639/621.639 | 2870.0 | 294.1 | 30.0 / 70 |
+
+All completed windows received feedback for every requested swap; the 120/s runs coalesced some producer updates (360 each). The broker increased measured peak RSS. Two attempts also lost the helper during warmup; the repeated production comparison stopped rather than silently omitting those failures. The workload and partial result therefore do not support promotion. Idle context switches are a scheduling proxy, not hardware wakeups; CLI-to-shell uses separate CLI process invocations, not keyboard-to-photon timing. Keep the two desktop acceptance items open until startup reliability, repeated samples, real input latency and hardware wakeups are established. Keep the default reader unchanged.
+
+### Headless reproduction of the startup regression
+
+A separate Sway compositor, launched with the headless backend (no physical
+output or desktop change), completed two baseline/broker pairs at a small
+1000×600 output with 212/212 swaps presented per mode. At a 2560×1600
+headless output with the test window resized to 1000×600, two pairs passed,
+but the third broker launch lost its helper during warmup; the matching
+baseline remained healthy. The failure is therefore reproducible without the
+user's real desktop or fullscreen state. This is a startup reliability
+regression, not evidence that the broker's transfer latency is worse. The
+root cause remains unconfirmed; preserve fail-closed behavior and do not
+promote the experiment.
+
+### Startup frame-size regression
+
+An instrumented build reproduced the startup failure on the independent
+2560×1600 headless Sway output. Its fixed-class diagnostic was
+`R6_READER_FAILURE RenderSize`, before a render frame was applied. The
+previous 256 KiB render cap is below the size of an ordinary complete
+320×100-cell frame (~640 KiB), so racing the resize could disconnect the
+opt-in reader. The baseline does not use this experiment's narrower cap.
+
+The candidate now shares one explicit 4 MiB render limit between the parent
+route, deadline-bound broker and helper, with at most 16 bytes of envelope
+overhead. This is a finite compatibility adjustment, not the general
+256 MiB framing limit. Existing framing leases, exact-envelope validation,
+reply-length checking, structured-frame decoding, single in-flight request
+and fail-closed teardown remain unchanged. The diagnostic is opt-in and
+reports only a fixed rejection class; it never includes terminal content.
+A large complete cell-frame regression and the over-limit rejection tests
+cover the boundary. The 256 KiB measurements describe the earlier build. The following
+comparison uses the corrected limit.
+
+### Fixed-candidate repeat and failure isolation
+
+The shared-cap build (terminal SHA-256 `2361410caaf6bb74d01477d24ec3336bf1db8f58ca90a361761d84d4cb66be86`, matching helper `73532fab3617508d00842a8a77290632366e3a1b8c64da0f0d814e99ee887ab2`) compiled successfully. All nine isolated-reader unit tests passed, including a complete 320×100 cell frame exceeding 256 KiB and rejection of frames above the new bound. The helper mixed-stream and isolation/protocol checks passed in the build environment and on the laptop. Both failure injection trials after the fix preserved the other window and both real disposable shells; cleanup took 3,186 ms for a paused helper and 705 ms for a killed helper.
+
+The 2560×1600 headless Sway output with 1000×600 test windows completed all twelve interleaved runs (three per mode at each 60/120 update rate), including six broker startups. All requested swaps received feedback. No reader rejection occurred. The compositor was virtual and its reported refresh period was zero; these data are not physical scanout or keyboard-to-photon timing.
+
+| Updates/s | Reader | Frame arrival p50/p95/p99 ms | Virtual presentation interval p50/p95/p99 ms | CLI→shell p50/p95/p99 ms | Active CPU median ms | Peak RSS MiB | Idle CPU ms / voluntary switches | Presented / swaps |
+| ---: | --- | --- | --- | --- | ---: | ---: | --- | ---: |
+| 60 | baseline | 16.686/18.165/18.737 | 19.026/19.84/20.125 | 349.698/718.583/718.583 | 1000.0 | 278.7 | 10.0 / 52 | 316/316 |
+| 60 | broker | 16.696/17.856/18.269 | 18.744/19.548/19.871 | 348.567/573.076/573.076 | 960.0 | 299.8 | 10.0 / 51 | 320/320 |
+| 120 | baseline | 8.366/9.725/10.295 | 18.911/19.525/19.794 | 349.979/695.539/695.539 | 1480.0 | 274.5 | 10.0 / 51 | 318/318 |
+| 120 | broker | 8.35/9.45/10.057 | 18.611/19.37/19.625 | 348.494/643.232/643.232 | 1350.0 | 297.5 | 10.0 / 49 | 323/323 |
+
+The corrected broker used approximately 21–23 MiB more aggregate peak RSS in this series; the measured CPU medians and frame-arrival tail were not worse. This comparison supports the startup fix, not a change to the default reader. Candidate release builds still require repeated physical desktop runs at 60/120 updates, keyboard-to-photon latency, controlled hardware wakeup attribution, and representative larger graphics workloads. A provisional comparative gate is no unexpected disconnect or unaccounted swap, no more than one physical refresh interval regression in presentation latency tails, CPU overhead at most 25%, and a per-window aggregate peak RSS increase at most 32 MiB for this workload; these must be validated on the physical-release comparison, not declared achieved from virtual output.
+
 ## Promotion checklist
 
 Use disposable sessions, synthetic data and temporary credentials. Never publish terminal recordings, real commands, private keys or raw environment dumps.
@@ -232,3 +556,21 @@ Use disposable sessions, synthetic data and temporary credentials. Never publish
 3. Check SSH, SFTP, Git signing, cold rootless Podman startup and a disposable container. Verify the shell's original privilege settings. Test run0 interactively on an appropriate host without capturing credentials.
 4. Compare against the previous reviewed build. Keep installation manual until provenance and rollback checks pass. If a check fails, preserve the last working version.
 5. Update the status table and [fork notes](FORK.md) with the evidence, residual risk and any upstream replacement. Mark an item complete only when its acceptance checks pass.
+
+### Disposable shell promotion evidence (partial)
+
+The [promotion shell fixture](.github/scripts/test-promotion-shell.py) used an
+isolated Sway headless compositor and fresh shell, keys, Git repository and
+Podman storage on the laptop. Both the opt-in broker and the same binary without
+the broker passed loopback OpenSSH public-key authentication, host key
+verification, a byte-for-byte SFTP download, synthetic ED25519 Git SSH signing
+and signature verification, and rootless Podman cold `info` (reported true).
+Both shells had the host UID (1000), zero effective capabilities and unchanged
+NoNewPrivs (0). The `run0 --version` check passed, but interactive elevation
+was not attempted.
+
+Both modes returned 139 when running a disposable Podman rootfs. A tiny static
+marker also returned 139 under Podman directly outside Zellij, although it
+executed successfully on the host. The issue therefore reproduces independently
+of the terminal; no host security settings were changed. Actual container
+execution and interactive run0 remain blocked promotion checks.

@@ -1,0 +1,27 @@
+policy_module(r5_cache_pilot, 1.0)
+
+gen_require(`
+    type unconfined_t, cache_home_t, tmpfs_t;
+    role unconfined_r;
+')
+
+type r5_cache_pilot_t;
+domain_type(r5_cache_pilot_t)
+type r5_cache_pilot_exec_t;
+domain_entry_file(r5_cache_pilot_t, r5_cache_pilot_exec_t)
+role unconfined_r types r5_cache_pilot_t;
+domtrans_pattern(unconfined_t, r5_cache_pilot_exec_t, r5_cache_pilot_t)
+# Existing NoNewPrivileges and nosuid bind mount are preserved, not weakened.
+allow unconfined_t r5_cache_pilot_t:process2 { nnp_transition nosuid_transition };
+
+type r5_cache_pilot_cache_t;
+files_type(r5_cache_pilot_cache_t)
+files_search_home(r5_cache_pilot_t)
+userdom_search_user_home_dirs(r5_cache_pilot_t)
+allow r5_cache_pilot_t cache_home_t:dir search;
+allow r5_cache_pilot_t tmpfs_t:dir search;
+manage_files_pattern(r5_cache_pilot_t, r5_cache_pilot_cache_t, r5_cache_pilot_cache_t)
+libs_use_ld_so(r5_cache_pilot_t)
+libs_use_shared_libs(r5_cache_pilot_t)
+dev_read_urand(r5_cache_pilot_t)
+miscfiles_read_localization(r5_cache_pilot_t)

@@ -195,6 +195,19 @@ pub fn open_at(
     let deadline = Instant::now() + opening.connect_timeout(starts_server);
     let (mut sender, receiver) = connect_with_retry(path, deadline)?;
 
+    #[cfg(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        feature = "experimental-reader-broker"
+    ))]
+    let receiver = crate::session::reader_broker::source(receiver)?;
+    #[cfg(not(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        feature = "experimental-reader-broker"
+    )))]
+    let receiver: Box<dyn MessageSource> = Box::new(receiver);
+
     sender
         .send_client_msg(first_message)
         .map_err(|e| anyhow!("failed to send the handshake message: {:?}", e))?;
@@ -214,7 +227,7 @@ pub fn open_at(
 
     Ok(Connection {
         sender: Arc::new(IpcSink(Mutex::new(sender))),
-        receiver: Box::new(receiver),
+        receiver,
         session_name: session_name.to_owned(),
         geometry: GeometryHandle::new(geometry),
         role: opening.role(),

@@ -25,6 +25,8 @@ use prost::Message;
 mod attention_conversion;
 mod enum_conversions;
 mod framing;
+#[doc(hidden)]
+pub mod isolated_reader;
 use framing::{read_protobuf_message, write_protobuf_message};
 #[cfg(target_os = "linux")]
 mod peer;
@@ -574,6 +576,16 @@ where
 
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         self.receiver.get_ref().set_read_timeout(timeout)
+    }
+}
+
+impl IpcReceiverWithContext<ServerToClientMsg> {
+    /// Experimental R6 handoff. Move the original buffered receive half, so
+    /// any bytes already prefetched during the handshake remain in order.
+    /// The caller retains the separate sender and peer/session ownership.
+    #[doc(hidden)]
+    pub fn into_isolated_reader(self) -> isolated_reader::IsolatedReader<impl Read + Send> {
+        isolated_reader::IsolatedReader::new(self.receiver)
     }
 }
 
