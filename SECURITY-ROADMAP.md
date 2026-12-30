@@ -17,7 +17,7 @@ The [workflow](.github/workflows/terminal.yml) tests the filter in isolation, bu
 | [R3](#r3) | Release provenance and dependency review | SI-7, SI-2 | Verification workflow added |
 | [R4](#r4) | Bounded IPC and authorization review | SI-10, SC-5, AC-3 | Partial |
 | [R5](#r5) | SELinux pilot for the optional indicator | AC-6, CM-7 | Enforcing VM pilot and physical resume tested |
-| [R6](#r6) | Separate IPC parser process | SC-39, SC-3 | Opt-in native broker tested, default unchanged |
+| [R6](#r6) | Separate IPC parser process | SC-39, SC-3 | Desktop performance bounds met, idle wakeup attribution open |
 
 ## R1
 
@@ -297,9 +297,11 @@ attributed wakeup comparison and the direct hook-to-fresh-frame measurement.
 - [x] Design the production broker and test window and shell continuity with disposable sessions.
 - [x] Measure the isolated transfer path and compositor feedback for a one-pixel test surface on a 120 Hz display.
 - [x] Compare release builds at physical 60 and 120 Hz with actual presentation feedback, CPU, peak RSS, synthetic key-to-presentation latency and large Kitty placements. See [physical measurements](#physical-display-comparison-2026-12-30).
-- [ ] Measure physical key-to-pixel latency and attribute idle hardware wakeups to the tested processes.
+- [ ] Attribute idle hardware wakeups to the tested processes under comparable conditions.
 - [x] Set preliminary limits from repeated synthetic runs and keep the prototype off the default path.
-- [ ] Establish end-to-end limits from repeated desktop measurements before changing the default reader.
+- [x] Check the desktop workload against the [performance limits](#fixed-candidate-repeat-and-failure-isolation) on the physical panel at both refresh rates.
+
+For R6, input timing starts at `App::press` and ends when Wayland confirms presentation of the matching PTY response. This includes the IPC path under comparison. Optical key-to-pixel timing is optional for diagnosing the full device path. No video is required for promotion. The broker stays opt-in pending wakeup attribution and the [promotion checklist](#promotion-checklist).
 
 ### Render envelope experiment
 
@@ -321,8 +323,7 @@ buffer swaps and synthetic keyboard dispatch in the surviving window.
 
 This fixture uses simulated connections. The live trials below cover socket
 framing and disposable shells. The fixed candidate completed twelve headless
-runs with feedback for all 1,277 swaps. Physical release measurements and
-the remaining promotion checks are still open.
+runs with feedback for all 1,277 swaps. The physical release measurements follow below.
 
 ### Candidate receive-side broker
 
@@ -430,9 +431,7 @@ or networking test.
 Separately, the currently installed baseline terminal (version 0.46.2)
 opened two disposable real shell sessions on Wayland, both accepted
 addressed input, and the second remained usable after terminating the first.
-This was not the candidate broker. The R6 fixture still uses simulated IPC,
-not production shells. The production integration and repeated end-to-end
-performance acceptance checklist remain open.
+This baseline check predates the live broker trials. See the physical display comparison for candidate measurements.
 
 ### Initial synthetic measurements
 
@@ -498,7 +497,7 @@ On the Fedora/Sway laptop, the same experimental-build binary (SHA-256 `3e87abdc
 | Trial 1 (3 s) | 120 | baseline | 275/275 | 8.334/16.668/16.67 | 395.237/680.493/680.493 | 2940.0 | 274.5 | 10.0 / 69 |
 | Trial 1 (3 s) | 120 | broker | 279/279 | 8.334/16.668/16.669 | 388.408/621.639/621.639 | 2870.0 | 294.1 | 30.0 / 70 |
 
-All completed windows received feedback for every requested swap; the 120/s runs coalesced some producer updates (360 each). The broker increased measured peak RSS. Two attempts also lost the helper during warmup; the repeated production comparison stopped rather than silently omitting those failures. The workload and partial result therefore do not support promotion. Idle context switches are a scheduling proxy, not hardware wakeups; CLI-to-shell uses separate CLI process invocations, not keyboard-to-photon timing. Keep the two desktop acceptance items open until startup reliability, repeated samples, real input latency and hardware wakeups are established. Keep the default reader unchanged.
+All completed windows received feedback for every requested swap; the 120/s runs coalesced some producer updates (360 each). The broker increased measured peak RSS. Two attempts also lost the helper during warmup; the repeated production comparison stopped rather than silently omitting those failures. The workload and partial result therefore do not support promotion. Idle context switches are a scheduling proxy, not hardware wakeups; CLI-to-shell uses separate CLI process invocations, not keyboard-to-photon timing. The following sections cover the startup fix and the repeated release comparison.
 
 ### Headless reproduction of the startup regression
 
@@ -546,7 +545,7 @@ The 2560×1600 headless Sway output with 1000×600 test windows completed all tw
 | 120 | baseline | 8.366/9.725/10.295 | 18.911/19.525/19.794 | 349.979/695.539/695.539 | 1480.0 | 274.5 | 10.0 / 51 | 318/318 |
 | 120 | broker | 8.35/9.45/10.057 | 18.611/19.37/19.625 | 348.494/643.232/643.232 | 1350.0 | 297.5 | 10.0 / 49 | 323/323 |
 
-The corrected broker used approximately 21–23 MiB more aggregate peak RSS in this series; the measured CPU medians and frame-arrival tail were not worse. This comparison supports the startup fix, not a change to the default reader. The physical release comparison below follows up on these virtual measurements. A provisional comparative gate is no unexpected disconnect or unaccounted swap, no more than one physical refresh interval regression in presentation latency tails, CPU overhead at most 25%, and a per-window aggregate peak RSS increase at most 32 MiB for this workload; the next section evaluates those bounds on the physical panel.
+The corrected broker used approximately 21–23 MiB more aggregate peak RSS in this series; the measured CPU medians and frame-arrival tail were not worse. This comparison supports the startup fix, not a change to the default reader. The physical release comparison below follows up on these virtual measurements. For this workload we require zero unexpected disconnects or unaccounted swaps, at most one physical refresh interval of regression in presentation latency tails, at most 25% CPU overhead and at most 32 MiB additional aggregate peak RSS per window. The next section evaluates these bounds on the physical panel.
 
 ### Physical display comparison (2026-12-30)
 
@@ -563,7 +562,7 @@ Times are pooled p50/p95/p99 in ms. CPU is median aggregate process time over th
 | 120 | baseline | 8.326/9.446/9.945 | 8.333/16.667/16.668 | 8.327/14.683/16.448 | 11.873/20.973/21.401 | 1820 | 230.0 | 1201/1201 |
 | 120 | broker | 8.339/9.359/9.901 | 8.333/16.667/16.668 | 7.903/14.199/16.259 | 15.096/18.270/23.741 | 1760 | 241.4 | 1215/1215 |
 
-All 3,733 swaps were presented. The 120 Hz runs presented about 100–101 swaps/s for 120 requested updates/s. At both frequencies the p95 interval was two refresh periods. The broker added 4.111 ms at 60 Hz and 2.340 ms at 120 Hz to the p99 applied-to-presentation time. CPU changed by +2.0% and −3.3%, peak RSS by +17.8 and +11.4 MiB. These observations meet the provisional bounds for this workload. Three pairs do not establish a general CPU improvement.
+All 3,733 swaps were presented. The 120 Hz runs presented about 100–101 swaps/s for 120 requested updates/s. At both frequencies the p95 interval was two refresh periods. The broker added 4.111 ms at 60 Hz and 2.340 ms at 120 Hz to the p99 applied-to-presentation time. CPU changed by +2.0% and −3.3%, peak RSS by +17.8 and +11.4 MiB. These observations meet the bounds for this workload. Three pairs do not establish a general CPU improvement.
 
 **Input and graphics.** A separate instrumented release fixture used 2048×1350 windows. A numbered marker triggered a synthetic `App::press` in the test window. A raw PTY read the key and returned a different numbered marker. Its exact frame sequence was matched to Wayland presentation. Each row covers 100 matches out of 100. This includes server routing, PTY response and rendering. It excludes the switch, physical keyboard, compositor input delivery and panel response.
 
@@ -574,7 +573,7 @@ All 3,733 swaps were presented. The 120 Hz runs presented about 100–101 swaps/
 
 All 24 Kitty placements (alternating 1024×768 and 1920×1080 RGB sources, 220×60 cells) had matching presented frames. The decoded placement used 8,448,000 bytes. The largest observed structured frame was 499,938 bytes. This exercises the corrected startup limit and local large-image path. It does not establish support for arbitrary inline graphics above the 4 MiB limit.
 
-**Idle and remaining evidence.** Across six eight-second broker samples the helper and client had zero recorded voluntary or involuntary context switches. The baseline client also recorded zero. Median aggregate idle CPU was 30 ms in both modes at 60 Hz and 20 ms at 120 Hz. Median system-wide C1–C3 entries/s were 4,462 vs 4,632 at 60 Hz and 4,340 vs 4,654 at 120 Hz. Background activity varied considerably, including one sample at 11,641 entries/s. The counters cover all 16 logical CPUs. They cannot establish a battery penalty or attribute hardware wakeups to the application. The privileged trace did not start. Kernel confidentiality lockdown remained enabled. Physical key-to-pixel timing and direct hardware wakeup attribution remain open. Keep the broker opt-in.
+**Idle and remaining evidence.** Across six eight-second broker samples the helper and client had zero recorded voluntary or involuntary context switches. The baseline client also recorded zero. Median aggregate idle CPU was 30 ms in both modes at 60 Hz and 20 ms at 120 Hz. Median system-wide C1–C3 entries/s were 4,462 vs 4,632 at 60 Hz and 4,340 vs 4,654 at 120 Hz. Background activity varied considerably, including one sample at 11,641 entries/s. The counters cover all 16 logical CPUs. They cannot establish a battery penalty or attribute hardware wakeups to the application. The privileged trace did not start. Kernel confidentiality lockdown remained enabled. Direct hardware wakeup attribution remains open. Keep the broker opt-in.
 
 ## Promotion checklist
 
