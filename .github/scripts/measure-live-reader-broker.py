@@ -72,6 +72,35 @@ def delta(before, after):
     return result
 
 
+def idle_counters():
+    """System-wide kernel cpuidle counters. Exclude busy polling."""
+    start = time.monotonic_ns()
+    rows = {}
+    for state in Path('/sys/devices/system/cpu').glob('cpu[0-9]*/cpuidle/state*'):
+        name = (state/'name').read_text().strip()
+        if name != 'POLL':
+            key = (state.parents[1].name, state.name, name)
+            rows[key] = tuple(int((state/field).read_text()) for field in ('usage', 'time'))
+    if not rows:
+        raise RuntimeError('no readable CPU idle states')
+    return (start + time.monotonic_ns()) // 2, rows
+
+
+def idle_delta(before, after):
+    if before[1].keys() != after[1].keys() or after[0] <= before[0]:
+        raise RuntimeError('CPU topology or clock changed during idle measurement')
+    states = {}
+    for key, initial in before[1].items():
+        entries, us = (end - start for start, end in zip(initial, after[1][key]))
+        if min(entries, us) < 0:
+            raise RuntimeError('CPU idle counter reset')
+        totals = states.setdefault(key[2], {'entries': 0, 'time_us': 0})
+        totals['entries'] += entries
+        totals['time_us'] += us
+    return {'seconds': (after[0]-before[0])/1e9, 'states': states,
+            'logical_cpus': len({key[0] for key in before[1]})}
+
+
 def events(log):
     out = []
     for line in log.read_text(errors='replace').splitlines():
@@ -130,13 +159,17 @@ temp.replace(output)
 '''
 
 
-def run(binary, lab, display, mode, hz, seconds, idle_sec, trial, position):
+def run(binary, lab, display, mode, hz, seconds, idle_sec, trial, position, system_idle=False):
     with tempfile.TemporaryDirectory(prefix='zr6perf-') as tmp:
         root=Path(tmp)
         for name in ('run','cache','config/zellij','sock','data','tmp'):
             (root/name).mkdir(parents=True,mode=0o700)
+        # A fresh desktop otherwise opens a floating Welcome plugin that consumes keys.
+        (root/'data/zellij').mkdir()
+        (root/'data/zellij/desktop_integration.json').write_text(json.dumps({
+            'flags': ['WelcomeCardShown', 'MissingServicesShown']}))
         (root/'config/zellij/config.kdl').write_text(
-            'show_startup_tips false\nshow_release_notes false\n'
+            'show_setup_screen false\nshow_startup_tips false\nshow_release_notes false\n'
             'default_shell "/bin/sh"\ndefault_layout "compact"\n')
         env={'HOME':str(root),'XDG_RUNTIME_DIR':str(root/'run'),
              'XDG_CONFIG_HOME':str(root/'config'),'XDG_CACHE_HOME':str(root/'cache'),
@@ -205,6 +238,9 @@ def run(binary, lab, display, mode, hz, seconds, idle_sec, trial, position):
                 if not positioned or not positioned['workspace_visible'] or positioned['window_visible'] is False:
                     raise RuntimeError('test window is not on a visible workspace')
             probe('shell-ready')
+            panes = cli('-s','bench','action','list-panes','-a').stdout
+            if re.search(r'plugin_\d+\s+plugin\s+Welcome\s+about\s+', panes):
+                raise RuntimeError('onboarding popup is covering the test pane')
             (root/'producer.py').write_text(PRODUCER)
             producer(min(30,hz),'warmup')
             time.sleep(.5)
@@ -214,9 +250,11 @@ def run(binary, lab, display, mode, hz, seconds, idle_sec, trial, position):
                 new_helpers=helper_children(window.pid,lab)
                 if new_helpers != [pids['helper']]:
                     raise RuntimeError(f'broker helper exited or restarted during warmup; before={pids}, now={new_helpers}')
+            counters = idle_counters() if system_idle else None
             idle_start=snapshot(pids); start_idle=time.monotonic_ns()
             time.sleep(idle_sec)
             idle_end=snapshot(pids); end_idle=time.monotonic_ns()
+            idle_system = idle_delta(counters, idle_counters()) if system_idle else None
             sampler=threading.Thread(target=sample,daemon=True); sampler.start()
             work_start=snapshot(pids)
             work=producer(int(hz*seconds),'measurement')
@@ -239,11 +277,17 @@ def run(binary, lab, display, mode, hz, seconds, idle_sec, trial, position):
             discarded=[v for k,v in log_events if k=='R6_DISCARDED' and v['swap'] in swaps]
             if len(frame_times)<2 or len(presented)<2:
                 raise RuntimeError(f'insufficient actual frame measurements: {len(frame_times)}, {len(presented)}')
+            if any(k in ('R6_READER_FAILURE', 'R6_PRESENT_UNAVAILABLE', 'R6_PRESENT_SKIPPED')
+                   for k,_ in log_events):
+                raise RuntimeError('incomplete presentation probe or reader failure')
+            if len(swaps) != len(requested) or sorted(swaps) != sorted(
+                    v['swap'] for v in presented + discarded):
+                raise RuntimeError('missing or duplicate presentation feedback')
             actual=sorted(v['at'] for v in presented)
             interval=lambda xs:[(b-a)/1e6 for a,b in zip(xs,xs[1:])]
             return {'mode':mode,'requested_hz':hz,'trial':trial,'geometry':geometry,
                     'producer':work,'idle_seconds':(end_idle-start_idle)/1e9,
-                    'idle':delta(idle_start,idle_end),'active':delta(work_start,work_end),
+                    'system_idle':idle_system, 'idle':delta(idle_start,idle_end),'active':delta(work_start,work_end),
                     'peak_rss_kib':peak,'cli_to_shell_ms':input_ms,
                     'frame_arrival_ms':interval(frame_times),'actual_presentation_interval_ms':interval(actual),
                     'swap_to_presentation_ms':[(v['at']-v['request'])/1e6 for v in presented],
@@ -292,6 +336,10 @@ def aggregate(runs):
             item['peak_rss_kib_max']=max(r['peak_rss_kib']['sum'] for r in group)
             for key in ('swaps_requested','presented','discarded','unaccounted_swaps'):
                 item[key]=sum(r[key] for r in group)
+            if all(r.get('system_idle') for r in group):
+                item['system_idle_entries_per_second_median'] = round(statistics.median(
+                    sum(state['entries'] for state in r['system_idle']['states'].values())
+                    / r['system_idle']['seconds'] for r in group), 3)
             out.append(item)
     return out
 
@@ -304,6 +352,8 @@ def main():
     parser.add_argument('--hz',type=int,choices=(60,120),nargs='+',default=[60,120])
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--position-test-window',action='store_true',help='float and position only the exact test-owned window on the current Sway workspace')
+    parser.add_argument('--system-idle', action='store_true',
+                        help='record system-wide CPU idle entries and residency, including unrelated tasks')
     args=parser.parse_args()
     if not 1<=args.repeats<=6 or not 1<=args.seconds<=10 or not 2<=args.idle<=30: parser.error('bounds: repeats 1..6; seconds 1..10; idle 2..30')
     if not args.display.is_absolute() or not args.display.is_socket(): parser.error('real absolute Wayland socket required')
@@ -312,7 +362,7 @@ def main():
     for trial in range(1,args.repeats+1):
         for hz in args.hz:
             for mode in (('baseline','broker') if trial%2 else ('broker','baseline')):
-                result=run(binary,lab,args.display,mode,hz,args.seconds,args.idle,trial,args.position_test_window); runs.append(result)
+                result=run(binary,lab,args.display,mode,hz,args.seconds,args.idle,trial,args.position_test_window,args.system_idle); runs.append(result)
                 args.output.write_text(json.dumps({'runs':runs,'summary':aggregate(runs)},indent=2,sort_keys=True))
                 print(f'{trial} {hz} {mode}: {result["presented"]}/{result["swaps_requested"]} compositor feedbacks',flush=True)
     print(json.dumps(aggregate(runs),indent=2,sort_keys=True))

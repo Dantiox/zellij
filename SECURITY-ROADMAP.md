@@ -296,7 +296,8 @@ attributed wakeup comparison and the direct hook-to-fresh-frame measurement.
 - [x] Specify the synthetic helper’s descriptors, privileges and reply format. Validate its output in the parent. Check that an independent helper continues after the first exits abnormally.
 - [x] Design the production broker and test window and shell continuity with disposable sessions.
 - [x] Measure the isolated transfer path and compositor feedback for a one-pixel test surface on a 120 Hz display.
-- [ ] Record baseline and candidate p50/p95/p99 frame times, input latency, CPU time, peak memory and idle wakeups at 60 and 120 Hz. Measure actual presentation separately from the compositor's advertised refresh rate.
+- [x] Compare release builds at physical 60 and 120 Hz with actual presentation feedback, CPU, peak RSS, synthetic key-to-presentation latency and large Kitty placements. See [physical measurements](#physical-display-comparison-2026-12-30).
+- [ ] Measure physical key-to-pixel latency and attribute idle hardware wakeups to the tested processes.
 - [x] Set preliminary limits from repeated synthetic runs and keep the prototype off the default path.
 - [ ] Establish end-to-end limits from repeated desktop measurements before changing the default reader.
 
@@ -545,7 +546,35 @@ The 2560×1600 headless Sway output with 1000×600 test windows completed all tw
 | 120 | baseline | 8.366/9.725/10.295 | 18.911/19.525/19.794 | 349.979/695.539/695.539 | 1480.0 | 274.5 | 10.0 / 51 | 318/318 |
 | 120 | broker | 8.35/9.45/10.057 | 18.611/19.37/19.625 | 348.494/643.232/643.232 | 1350.0 | 297.5 | 10.0 / 49 | 323/323 |
 
-The corrected broker used approximately 21–23 MiB more aggregate peak RSS in this series; the measured CPU medians and frame-arrival tail were not worse. This comparison supports the startup fix, not a change to the default reader. Candidate release builds still require repeated physical desktop runs at 60/120 updates, keyboard-to-photon latency, controlled hardware wakeup attribution, and representative larger graphics workloads. A provisional comparative gate is no unexpected disconnect or unaccounted swap, no more than one physical refresh interval regression in presentation latency tails, CPU overhead at most 25%, and a per-window aggregate peak RSS increase at most 32 MiB for this workload; these must be validated on the physical-release comparison, not declared achieved from virtual output.
+The corrected broker used approximately 21–23 MiB more aggregate peak RSS in this series; the measured CPU medians and frame-arrival tail were not worse. This comparison supports the startup fix, not a change to the default reader. The physical release comparison below follows up on these virtual measurements. A provisional comparative gate is no unexpected disconnect or unaccounted swap, no more than one physical refresh interval regression in presentation latency tails, CPU overhead at most 25%, and a per-window aggregate peak RSS increase at most 32 MiB for this workload; the next section evaluates those bounds on the physical panel.
+
+### Physical display comparison (2026-12-30)
+
+The [1060009 release build](https://github.com/Dantiox/zellij/commit/106000972fc61cd40934c8706850ff895452ac06) used the fork's release profile with the additional experimental feature. Both modes ran the same executable (SHA-256 `e89f618f8f526e8c365aaae1670fcfbc2cebdd6df079dea744b530f1106c7bad`). Only the broker received the helper path (helper SHA-256 `e67aa9ac8999409c71ef991db2f89a8b0bb540e8c7e35aa01f6f756d26fb52a9`). CI packages neither the experimental feature nor the helper.
+
+On the built-in 2560×1600 panel under Sway, the physical modes were 60.001 and 120.001 Hz. Wayland feedback reported 16,666,388 and 8,333,263 ns respectively. The [measurement script](.github/scripts/measure-live-reader-broker.py) accepts `--system-idle`. Select the corresponding physical mode separately before each `--hz 60` or `--hz 120` run. Use a visible test workspace, `--position-test-window --repeats 3 --seconds 4 --idle 8` and the release executable and helper. The producer updated 78×24 text cells inside a 1000×600 window. The order was baseline/broker, broker/baseline, baseline/broker. An initial series had a first-run Welcome overlay intercepting keys. The results below exclude it. One further sample lost visibility and the affected pair was repeated. No unexpected disconnect occurred in the retained series.
+
+Times are pooled p50/p95/p99 in ms. CPU is median aggregate process time over the producer invocation and drain. Peak RSS sums process RSS and can double count shared pages. Acknowledged swaps count actual presentation feedback. Multiple producer writes can share one swap.
+
+| Hz | Reader | Frame arrival | Presentation interval | Swap to presentation | Applied to presentation | CPU ms | Peak MiB | Presented / swaps |
+| ---: | --- | --- | --- | --- | --- | ---: | ---: | ---: |
+| 60 | baseline | 16.657/17.496/18.080 | 16.666/33.332/33.335 | 22.686/31.586/33.523 | 27.624/44.404/44.606 | 980 | 228.0 | 657/657 |
+| 60 | broker | 16.667/17.485/18.046 | 16.666/33.331/33.336 | 23.344/32.479/33.923 | 31.656/43.600/48.717 | 1000 | 245.8 | 660/660 |
+| 120 | baseline | 8.326/9.446/9.945 | 8.333/16.667/16.668 | 8.327/14.683/16.448 | 11.873/20.973/21.401 | 1820 | 230.0 | 1201/1201 |
+| 120 | broker | 8.339/9.359/9.901 | 8.333/16.667/16.668 | 7.903/14.199/16.259 | 15.096/18.270/23.741 | 1760 | 241.4 | 1215/1215 |
+
+All 3,733 swaps were presented. The 120 Hz runs presented about 100–101 swaps/s for 120 requested updates/s. At both frequencies the p95 interval was two refresh periods. The broker added 4.111 ms at 60 Hz and 2.340 ms at 120 Hz to the p99 applied-to-presentation time. CPU changed by +2.0% and −3.3%, peak RSS by +17.8 and +11.4 MiB. These observations meet the provisional bounds for this workload. Three pairs do not establish a general CPU improvement.
+
+**Input and graphics.** A separate instrumented release fixture used 2048×1350 windows. A numbered marker triggered a synthetic `App::press` in the test window. A raw PTY read the key and returned a different numbered marker. Its exact frame sequence was matched to Wayland presentation. Each row covers 100 matches out of 100. This includes server routing, PTY response and rendering. It excludes the switch, physical keyboard, compositor input delivery and panel response.
+
+| Hz | Baseline p50/p95/p99 ms | Broker p50/p95/p99 ms |
+| ---: | --- | --- |
+| 60 | 34.397/48.762/51.601 | 35.569/51.175/52.304 |
+| 120 | 19.130/25.313/27.980 | 18.857/26.152/27.934 |
+
+All 24 Kitty placements (alternating 1024×768 and 1920×1080 RGB sources, 220×60 cells) had matching presented frames. The decoded placement used 8,448,000 bytes. The largest observed structured frame was 499,938 bytes. This exercises the corrected startup limit and local large-image path. It does not establish support for arbitrary inline graphics above the 4 MiB limit.
+
+**Idle and remaining evidence.** Across six eight-second broker samples the helper and client had zero recorded voluntary or involuntary context switches. The baseline client also recorded zero. Median aggregate idle CPU was 30 ms in both modes at 60 Hz and 20 ms at 120 Hz. Median system-wide C1–C3 entries/s were 4,462 vs 4,632 at 60 Hz and 4,340 vs 4,654 at 120 Hz. Background activity varied considerably, including one sample at 11,641 entries/s. The counters cover all 16 logical CPUs. They cannot establish a battery penalty or attribute hardware wakeups to the application. The privileged trace did not start. Kernel confidentiality lockdown remained enabled. Physical key-to-pixel timing and direct hardware wakeup attribution remain open. Keep the broker opt-in.
 
 ## Promotion checklist
 
